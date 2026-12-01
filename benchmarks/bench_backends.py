@@ -32,7 +32,7 @@ def bench_crps(n_scen: int, n_periods: int) -> dict[str, float]:
         try:
             with bk.use_backend(name):
                 chunk = 64 if n_scen > 256 else None
-                out[name] = timed(lambda: crps_ensemble(y, ens, chunk=chunk))
+                out[name] = timed(lambda c=chunk: crps_ensemble(y, ens, chunk=c))
         except Exception as exc:  # noqa: BLE001 - a backend may lack an op
             out[name] = float("nan")
             print(f"  {name}: {type(exc).__name__}: {exc}")
@@ -47,7 +47,7 @@ def bench_matmul(n: int) -> dict[str, float]:
     for name in bk.available_backends():
         with bk.use_backend(name) as be:
             xa, xb = be.asarray(a), be.asarray(b)
-            out[name] = timed(lambda: bk.to_numpy(be.matmul(xa, xb))[0, 0])
+            out[name] = timed(lambda p=xa, q=xb: bk.to_numpy(be.matmul(p, q))[0, 0])
     return out
 
 
