@@ -14,16 +14,26 @@ from filt.scoring import crps_ensemble
 
 
 def timed(fn, repeats: int = 3) -> float:
-    fn()  # warm up: JIT, kernel load, allocator
+    """Best-of-N wall clock, with the device drained before and after.
+
+    GPU backends queue work asynchronously. Timing without a synchronise
+    measures how fast Python can launch kernels, which is not a number anyone
+    should publish.
+    """
+    sync = bk.current().sync
+    fn()  # warm up: JIT compile, kernel load, allocator growth
+    sync()
     best = float("inf")
     for _ in range(repeats):
+        sync()
         t0 = time.perf_counter()
         fn()
+        sync()
         best = min(best, time.perf_counter() - t0)
     return best
 
 
-def bench_crps(n_scen: int, n_periods: int) -> dict[str, float]:
+def bench_crps(n_scen: int, n_periods: int, method: str = "sorted") -> dict[str, float]:
     rng = np.random.default_rng(0)
     y = rng.normal(40, 12, n_periods)
     ens = rng.normal(40, 12, (n_scen, n_periods))
@@ -32,7 +42,9 @@ def bench_crps(n_scen: int, n_periods: int) -> dict[str, float]:
         try:
             with bk.use_backend(name):
                 chunk = 64 if n_scen > 256 else None
-                out[name] = timed(lambda c=chunk: crps_ensemble(y, ens, chunk=c))
+                out[name] = timed(
+                    lambda c=chunk, m=method: crps_ensemble(y, ens, chunk=c, method=m)
+                )
         except Exception as exc:  # noqa: BLE001 - a backend may lack an op
             out[name] = float("nan")
             print(f"  {name}: {type(exc).__name__}: {exc}")
@@ -62,10 +74,12 @@ def report(title: str, results: dict[str, float]) -> None:
 
 def main() -> None:
     print(f"backends available: {bk.available_backends()}")
-    report("CRPS, 512 scenarios x 744 periods (one month hourly)", bench_crps(512, 744))
-    report("CRPS, 2048 scenarios x 168 periods", bench_crps(2048, 168))
+    report("CRPS 512x744, pairwise O(S^2)", bench_crps(512, 744, "pairwise"))
+    report("CRPS 512x744, sorted O(S log S)", bench_crps(512, 744, "sorted"))
+    report("CRPS 4096x168, sorted O(S log S)", bench_crps(4096, 168, "sorted"))
     report("dense matmul 2048 x 2048", bench_matmul(2048))
     report("dense matmul 4096 x 4096", bench_matmul(4096))
+    report("dense matmul 8192 x 8192", bench_matmul(8192))
 
 
 if __name__ == "__main__":

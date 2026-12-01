@@ -56,18 +56,49 @@ fast path is never trusted blindly.
 
 ### Measured, not asserted
 
-16-core CPU, OpenBLAS, `torch` 2.8 CPU build (`benchmarks/bench_backends.py`):
+16-core CPU + OpenBLAS, NVIDIA RTX 2070 (Turing), `benchmarks/bench_backends.py`.
+GPU timings synchronise the device before and after - without that you measure
+kernel *launch* time and publish a speedup that does not exist.
 
-| workload | numpy | torch | speedup |
-|---|---|---|---|
-| dense matmul 2048² | 104 ms | 44 ms | **2.4x** |
-| dense matmul 4096² | 664 ms | 334 ms | **2.0x** |
-| CRPS 512x744, pairwise | 445 ms | 437 ms | 1.0x |
+**Bandwidth-bound work (CRPS pairwise, 512 scenarios x 744 periods)**
 
-The honest reading: a backend swap pays off on compute-bound BLAS-3 work and
-does nothing for memory-bandwidth-bound elementwise kernels. Which is why the
-bigger win was algorithmic - the CRPS spread term has an order-statistic
-identity costing `O(S log S)` instead of `O(S^2)`:
+| backend | time | vs numpy |
+|---|---|---|
+| numpy | 446 ms | 1.0x |
+| torch (16-thread CPU) | 449 ms | 1.0x |
+| **cupy (RTX 2070)** | **23 ms** | **19.2x** |
+
+**Dense matmul 4096², by precision**
+
+| backend | precision | time | vs numpy fp64 | TFLOP/s |
+|---|---|---|---|---|
+| numpy | float64 | 675 ms | 1.0x | 0.20 |
+| torch | float64 | 320 ms | 2.1x | 0.43 |
+| cupy | float64 | 518 ms | 1.3x | 0.27 |
+| numpy | float32 | 165 ms | 4.1x | 0.84 |
+| torch | float32 | 155 ms | 4.4x | 0.89 |
+| **cupy** | **float32** | **16.5 ms** | **40.8x** | **8.31** |
+
+The float64 row is the one worth understanding. A consumer GPU runs double
+precision at 1/32 of its single-precision rate - the measured 0.27 TFLOP/s
+matches the 2070's ~0.23 TFLOP/s FP64 spec almost exactly - so a $500 card
+loses to a 16-core CPU at fp64 BLAS-3 and wins by 40x at fp32. On a datacenter
+card (A100 at 9.7 TFLOP/s FP64) that inversion disappears.
+
+Precision is therefore explicit and opt-in, never silent:
+
+```python
+bk.set_backend("cupy", precision="float32")   # 40x, ~7 significant digits
+```
+
+The default stays float64, because revenue and state-of-charge arithmetic
+should not quietly lose precision to make a benchmark look good. Tests check
+that float32 still tracks the float64 reference.
+
+### The bigger win was algorithmic
+
+A backend swap could not fix CRPS being `O(S^2)`. The spread term has an
+order-statistic identity costing `O(S log S)`:
 
 | CRPS, S scenarios x T periods | pairwise | sorted (default) | speedup |
 |---|---|---|---|
@@ -76,7 +107,8 @@ identity costing `O(S log S)` instead of `O(S^2)`:
 | 4096 x 168 | 7066 ms | 10.3 ms | **688x** |
 
 Both forms are implemented and agree to float64 tolerance; `method="pairwise"`
-exists so the fast path has something to be verified against.
+exists so the fast path has something to be verified against. Pick the
+algorithm first, then the hardware.
 
 ## Design
 

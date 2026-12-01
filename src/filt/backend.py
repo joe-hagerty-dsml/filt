@@ -72,6 +72,7 @@ class Backend:
     xp: Any
     device: str | None = None
     ops: dict[str, Callable[..., Any]] = field(default_factory=dict, repr=False)
+    precision: str = "float64"
 
     def __getattr__(self, item: str) -> Callable[..., Any]:
         try:
@@ -80,22 +81,34 @@ class Backend:
             raise AttributeError(f"backend {self.name!r} has no operator {item!r}") from exc
 
     @property
+    def is_fp32(self) -> bool:
+        """True when this backend computes in single precision.
+
+        Consumer GPUs cripple float64 (Turing and Ada run it at 1/32 and 1/64
+        of float32 rate), so single precision can be worth 30x on dense linear
+        algebra. It is opt-in because revenue and state-of-charge arithmetic
+        should not silently lose seven digits.
+        """
+        return self.precision == "float32"
+
+    @property
     def is_gpu(self) -> bool:
         return bool(self.device and self.device.startswith(("cuda", "gpu", "rocm")))
 
 
-def _numpy_like_ops(xp: Any) -> dict[str, Callable[..., Any]]:
+def _numpy_like_ops(xp: Any, precision: str = "float64") -> dict[str, Callable[..., Any]]:
     """Operator table for numpy and its API-compatible relatives."""
+    default_dtype = xp.float32 if precision == "float32" else xp.float64
 
     def slogdet(a):
         sign, logabsdet = xp.linalg.slogdet(a)
         return sign, logabsdet
 
     return {
-        "asarray": lambda x, dtype=None: xp.asarray(x, dtype=dtype or xp.float64),
-        "zeros": lambda shape, dtype=None: xp.zeros(shape, dtype=dtype or xp.float64),
-        "ones": lambda shape, dtype=None: xp.ones(shape, dtype=dtype or xp.float64),
-        "eye": lambda n: xp.eye(n, dtype=xp.float64),
+        "asarray": lambda x, dtype=None: xp.asarray(x, dtype=dtype or default_dtype),
+        "zeros": lambda shape, dtype=None: xp.zeros(shape, dtype=dtype or default_dtype),
+        "ones": lambda shape, dtype=None: xp.ones(shape, dtype=dtype or default_dtype),
+        "eye": lambda n: xp.eye(n, dtype=default_dtype),
         "tril": lambda a: xp.tril(a),
         "abs": xp.abs,
         "sqrt": xp.sqrt,
@@ -119,17 +132,21 @@ def _numpy_like_ops(xp: Any) -> dict[str, Callable[..., Any]]:
         "pinv": lambda a: xp.linalg.pinv(a),
         "slogdet": slogdet,
         "to_numpy": lambda a: np.asarray(a),
+        "sync": lambda: None,
     }
 
 
-def _torch_ops(torch: Any, device: str | None) -> dict[str, Callable[..., Any]]:
+def _torch_ops(
+    torch: Any, device: str | None, precision: str = "float64"
+) -> dict[str, Callable[..., Any]]:
     """Operator table for torch, which spells reductions differently."""
     dev = torch.device(device or "cpu")
+    default_dtype = torch.float32 if precision == "float32" else torch.float64
 
     def _as(x, dtype=None):
         if isinstance(x, torch.Tensor):
-            return x.to(device=dev, dtype=dtype or torch.float64)
-        return torch.as_tensor(np.asarray(x), dtype=dtype or torch.float64, device=dev)
+            return x.to(device=dev, dtype=dtype or default_dtype)
+        return torch.as_tensor(np.asarray(x), dtype=dtype or default_dtype, device=dev)
 
     def _reduce(fn):
         def inner(a, axis=None):
@@ -157,12 +174,12 @@ def _torch_ops(torch: Any, device: str | None) -> dict[str, Callable[..., Any]]:
     return {
         "asarray": _as,
         "zeros": lambda shape, dtype=None: torch.zeros(
-            shape, dtype=dtype or torch.float64, device=dev
+            shape, dtype=dtype or default_dtype, device=dev
         ),
         "ones": lambda shape, dtype=None: torch.ones(
-            shape, dtype=dtype or torch.float64, device=dev
+            shape, dtype=dtype or default_dtype, device=dev
         ),
-        "eye": lambda n: torch.eye(n, dtype=torch.float64, device=dev),
+        "eye": lambda n: torch.eye(n, dtype=default_dtype, device=dev),
         "tril": lambda a: torch.tril(_as(a)),
         "abs": lambda a: torch.abs(_as(a)),
         "sqrt": lambda a: torch.sqrt(_as(a)),
@@ -186,6 +203,7 @@ def _torch_ops(torch: Any, device: str | None) -> dict[str, Callable[..., Any]]:
         "pinv": lambda a: torch.linalg.pinv(_as(a)),
         "slogdet": _slogdet,
         "to_numpy": lambda a: a.detach().cpu().numpy() if hasattr(a, "detach") else np.asarray(a),
+        "sync": (lambda: torch.cuda.synchronize()) if dev.type == "cuda" else (lambda: None),
     }
 
 
@@ -201,14 +219,14 @@ def _register(name: str) -> Callable[[Callable[[str | None], Backend]], Callable
 
 
 @_register("numpy")
-def _build_numpy(device: str | None) -> Backend:
+def _build_numpy(device: str | None, precision: str = "float64") -> Backend:
     if device not in (None, "cpu"):
         raise ValueError("the numpy backend is CPU-only")
-    return Backend("numpy", np, "cpu", _numpy_like_ops(np))
+    return Backend("numpy", np, "cpu", _numpy_like_ops(np, precision), precision)
 
 
 @_register("torch")
-def _build_torch(device: str | None) -> Backend:
+def _build_torch(device: str | None, precision: str = "float64") -> Backend:
     torch = importlib.import_module("torch")
     dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
     if dev.startswith("cuda") and not torch.cuda.is_available():
@@ -216,33 +234,36 @@ def _build_torch(device: str | None) -> Backend:
     threads = os.environ.get("FILT_NUM_THREADS")
     if threads:
         torch.set_num_threads(int(threads))
-    return Backend("torch", torch, dev, _torch_ops(torch, dev))
+    return Backend("torch", torch, dev, _torch_ops(torch, dev, precision), precision)
 
 
 @_register("jax")
-def _build_jax(device: str | None) -> Backend:
+def _build_jax(device: str | None, precision: str = "float64") -> Backend:
     jnp = importlib.import_module("jax.numpy")
-    ops = _numpy_like_ops(jnp)
+    ops = _numpy_like_ops(jnp, precision)
     ops["std"] = lambda a, axis=None, ddof=0: jnp.std(a, axis=axis, ddof=ddof)
     ops["to_numpy"] = lambda a: np.asarray(a)
-    return Backend("jax", jnp, device, ops)
+    return Backend("jax", jnp, device, ops, precision)
 
 
 @_register("cupy")
-def _build_cupy(device: str | None) -> Backend:
+def _build_cupy(device: str | None, precision: str = "float64") -> Backend:
     cp = importlib.import_module("cupy")
-    ops = _numpy_like_ops(cp)
+    ops = _numpy_like_ops(cp, precision)
     ops["to_numpy"] = lambda a: cp.asnumpy(a)
-    return Backend("cupy", cp, device or "cuda", ops)
+    # CuPy queues work asynchronously: without an explicit sync, a benchmark
+    # measures kernel *launch* time and reports a speedup that is not real.
+    ops["sync"] = lambda: cp.cuda.runtime.deviceSynchronize()
+    return Backend("cupy", cp, device or "cuda", ops, precision)
 
 
 @_register("dask")
-def _build_dask(device: str | None) -> Backend:
+def _build_dask(device: str | None, precision: str = "float64") -> Backend:
     da = importlib.import_module("dask.array")
-    ops = _numpy_like_ops(da)
+    ops = _numpy_like_ops(da, precision)
     ops["quantile"] = lambda a, q, axis=None: da.percentile(a.ravel(), 100 * np.asarray(q))
     ops["to_numpy"] = lambda a: np.asarray(a.compute() if hasattr(a, "compute") else a)
-    return Backend("dask", da, device or "cpu", ops)
+    return Backend("dask", da, device or "cpu", ops, precision)
 
 
 _NUMPY = _build_numpy(None)
@@ -254,26 +275,30 @@ def available_backends() -> list[str]:
     out = []
     for name in _BUILDERS:
         try:
-            _BUILDERS[name](None)
+            _BUILDERS[name](None, "float64")
         except Exception:  # noqa: BLE001 - probing availability
             continue
         out.append(name)
     return out
 
 
-def get_backend(name: str, device: str | None = None) -> Backend:
+def get_backend(name: str, device: str | None = None, precision: str = "float64") -> Backend:
     """Build a backend by name without making it current."""
+    if precision not in ("float32", "float64"):
+        raise ValueError("precision must be 'float32' or 'float64'")
     try:
         builder = _BUILDERS[name]
     except KeyError as exc:
         raise ValueError(f"unknown backend {name!r}; expected one of {sorted(_BUILDERS)}") from exc
-    return builder(device)
+    return builder(device, precision)
 
 
-def set_backend(name: str | Backend, device: str | None = None) -> Backend:
+def set_backend(
+    name: str | Backend, device: str | None = None, precision: str = "float64"
+) -> Backend:
     """Set the process-wide backend and return it."""
     global _current
-    _current = name if isinstance(name, Backend) else get_backend(name, device)
+    _current = name if isinstance(name, Backend) else get_backend(name, device, precision)
     return _current
 
 
@@ -283,12 +308,14 @@ def current() -> Backend:
 
 
 @contextlib.contextmanager
-def use_backend(name: str | Backend, device: str | None = None) -> Iterator[Backend]:
+def use_backend(
+    name: str | Backend, device: str | None = None, precision: str = "float64"
+) -> Iterator[Backend]:
     """Temporarily switch backends."""
     global _current
     previous = _current
     try:
-        yield set_backend(name, device)
+        yield set_backend(name, device, precision)
     finally:
         _current = previous
 
@@ -299,8 +326,27 @@ def asarray(x: Any, backend: Backend | None = None) -> Any:
 
 
 def to_numpy(x: Any, backend: Backend | None = None) -> np.ndarray:
-    """Bring a backend array back to NumPy - always safe to call."""
-    bk = backend or _current
+    """Bring any array back to NumPy - always safe to call.
+
+    Falls back through the foreign-array protocols rather than assuming the
+    value came from the *current* backend: a CuPy array handed to a NumPy
+    context raises ``TypeError`` on implicit conversion, and callers holding a
+    GPU array after a context switch should not have to care.
+    """
     if isinstance(x, np.ndarray):
         return x
-    return np.asarray(bk.to_numpy(x))
+    bk = backend or _current
+    try:
+        return np.asarray(bk.to_numpy(x))
+    except TypeError:
+        for attempt in (
+            lambda v: v.get(),  # cupy
+            lambda v: v.detach().cpu().numpy(),  # torch
+            lambda v: np.asarray(v.compute()),  # dask
+            lambda v: np.asarray(memoryview(v)),  # buffer protocol
+        ):
+            try:
+                return np.asarray(attempt(x))
+            except (AttributeError, TypeError, ValueError):
+                continue
+        raise
