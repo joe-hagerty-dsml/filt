@@ -37,11 +37,11 @@ class ScenarioSet:
 
     def __post_init__(self) -> None:
         if self.values.ndim != 2:
-            raise ValueError(f"values must be 2-D (n_scenarios, n_periods), got {self.values.shape}")
-        if self.values.shape[1] != len(self.index):
             raise ValueError(
-                f"index length {len(self.index)} != n_periods {self.values.shape[1]}"
+                f"values must be 2-D (n_scenarios, n_periods), got {self.values.shape}"
             )
+        if self.values.shape[1] != len(self.index):
+            raise ValueError(f"index length {len(self.index)} != n_periods {self.values.shape[1]}")
         if not self.unit:
             raise ValueError("unit is required - downstream optimization depends on it")
 
