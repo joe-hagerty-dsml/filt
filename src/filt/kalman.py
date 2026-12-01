@@ -2,6 +2,11 @@
 
 Validated against analytic steady-state solutions in ``tests/test_kalman.py``
 rather than against another library's output.
+
+The recursion is inherently sequential, so for small state dimensions NumPy
+wins on call overhead. The backend matters once the state is large - the
+per-step cost is dominated by the ``n x n`` solve and matmuls - or when many
+filters are run as a batch. See :mod:`filt.backend`.
 """
 
 from __future__ import annotations
@@ -9,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+
+from filt import backend as bk
 
 
 @dataclass
@@ -37,22 +44,27 @@ class KalmanFilter:
         if self.H.shape[1] != n:
             raise ValueError("H columns must match state dimension")
 
-    def filter(
-        self, y: np.ndarray, x0: np.ndarray | None = None, P0: np.ndarray | None = None
-    ) -> dict[str, np.ndarray | float]:
-        """Run the forward pass.
+    def filter(self, y, x0=None, P0=None) -> dict[str, np.ndarray | float]:
+        """Run the forward pass on the active backend.
 
         Returns filtered means, covariances, one-step innovations, and the
         Gaussian log-likelihood (useful as an objective for parameter fitting).
+        Outputs come back as NumPy arrays regardless of backend, so callers
+        never have to care where the work happened.
         """
-        y = np.asarray(y, dtype=float)
-        if y.ndim == 1:
-            y = y[:, None]
-        T, m = y.shape
+        xp = bk.current()
+        y_np = np.asarray(y, dtype=float)
+        if y_np.ndim == 1:
+            y_np = y_np[:, None]
+        T, m = y_np.shape
         n = self.F.shape[0]
 
-        x = np.zeros(n) if x0 is None else np.asarray(x0, dtype=float).ravel()
-        P = np.eye(n) * 1e6 if P0 is None else np.asarray(P0, dtype=float)
+        F, H, Q, R = (xp.asarray(a) for a in (self.F, self.H, self.Q, self.R))
+        yb = xp.asarray(y_np)
+        x = xp.asarray(np.zeros(n) if x0 is None else np.asarray(x0, dtype=float).ravel())
+        P = xp.asarray(np.eye(n) * 1e6 if P0 is None else np.asarray(P0, dtype=float))
+        eye = xp.eye(n)
+        two_pi = float(np.log(2 * np.pi))
 
         xs = np.zeros((T, n))
         Ps = np.zeros((T, n, n))
@@ -60,18 +72,21 @@ class KalmanFilter:
         loglik = 0.0
 
         for t in range(T):
-            # predict
-            x = self.F @ x
-            P = self.F @ P @ self.F.T + self.Q
-            # update
-            resid = y[t] - self.H @ x
-            S = self.H @ P @ self.H.T + self.R
-            K = P @ self.H.T @ np.linalg.inv(S)
-            x = x + K @ resid
-            P = (np.eye(n) - K @ self.H) @ P
+            x = xp.matmul(F, x)
+            P = xp.matmul(xp.matmul(F, P), F.T if hasattr(F, "T") else F) + Q
+            resid = yb[t] - xp.matmul(H, x)
+            S = xp.matmul(xp.matmul(H, P), H.T if hasattr(H, "T") else H) + R
+            S_inv = xp.inv(S)
+            K = xp.matmul(xp.matmul(P, H.T if hasattr(H, "T") else H), S_inv)
+            x = x + xp.matmul(K, resid)
+            P = xp.matmul(eye - xp.matmul(K, H), P)
 
-            xs[t], Ps[t], innov[t] = x, P, resid
-            sign, logdet = np.linalg.slogdet(S)
-            loglik += -0.5 * (m * np.log(2 * np.pi) + logdet + resid @ np.linalg.inv(S) @ resid)
+            _, logdet = xp.slogdet(S)
+            quad = xp.matmul(resid, xp.matmul(S_inv, resid))
+            loglik += -0.5 * (m * two_pi + float(bk.to_numpy(logdet)) + float(bk.to_numpy(quad)))
+
+            xs[t] = bk.to_numpy(x)
+            Ps[t] = bk.to_numpy(P)
+            innov[t] = bk.to_numpy(resid)
 
         return {"x": xs, "P": Ps, "innovations": innov, "loglik": float(loglik)}

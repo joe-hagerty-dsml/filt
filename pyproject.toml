@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "filt"
-version = "0.1.0"
+version = "0.2.0"
 description = "State-space, tail-risk, and scoring primitives for energy modeling"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,13 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+# Accelerated backends. The core stays numpy-only; these are opt-in because an
+# HPC dependency should never be forced on someone running a laptop notebook.
+torch = ["torch>=2.2"]              # threaded CPU, CUDA, ROCm, MPS
+jax = ["jax>=0.4.30"]               # XLA on CPU/GPU/TPU
+cuda = ["cupy-cuda12x>=13.0"]       # CUDA 12 via CuPy
+dask = ["dask[array]>=2024.1"]      # chunked / out-of-core / cluster
+hpc = ["torch>=2.2", "dask[array]>=2024.1", "threadpoolctl>=3.2"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/filt"]
