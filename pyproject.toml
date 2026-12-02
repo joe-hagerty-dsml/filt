@@ -22,7 +22,9 @@ torch = ["torch>=2.2"]              # threaded CPU, CUDA, ROCm, MPS
 jax = ["jax>=0.4.30"]               # XLA on CPU/GPU/TPU
 cuda = ["cupy-cuda12x>=13.0"]       # CUDA 12 via CuPy
 dask = ["dask[array]>=2024.1"]      # chunked / out-of-core / cluster
-hpc = ["torch>=2.2", "dask[array]>=2024.1", "threadpoolctl>=3.2"]
+numba = ["numba>=0.60"]             # JIT for sequential scans
+numexpr = ["numexpr>=2.10"]         # threaded elementwise expressions
+hpc = ["torch>=2.2", "dask[array]>=2024.1", "numba>=0.60", "threadpoolctl>=3.2"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/filt"]

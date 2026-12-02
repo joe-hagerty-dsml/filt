@@ -4,6 +4,28 @@ from __future__ import annotations
 
 import numpy as np
 
+from filt._jit import maybe_jit
+
+
+@maybe_jit()
+def _cusum_scan(z: np.ndarray, threshold: float, drift: float) -> list[int]:
+    """The sequential core: each step depends on the previous statistic.
+
+    No vectorised form exists, so this is a plain loop - compiled by numba
+    when it is installed, interpreted otherwise.
+    """
+    pos = 0.0
+    neg = 0.0
+    hits = []
+    for i in range(z.shape[0]):
+        pos = max(0.0, pos + z[i] - drift)
+        neg = min(0.0, neg + z[i] + drift)
+        if pos > threshold or neg < -threshold:
+            hits.append(i)
+            pos = 0.0
+            neg = 0.0
+    return hits
+
 
 def cusum(
     x: np.ndarray,
@@ -40,13 +62,5 @@ def cusum(
     if s <= 0:
         raise ValueError("sd must be positive")
 
-    z = (x - mu) / s
-    pos = neg = 0.0
-    hits: list[int] = []
-    for i, zi in enumerate(z):
-        pos = max(0.0, pos + zi - drift)
-        neg = min(0.0, neg + zi + drift)
-        if pos > threshold or neg < -threshold:
-            hits.append(i)
-            pos = neg = 0.0
-    return hits
+    z = np.ascontiguousarray((x - mu) / s)
+    return list(_cusum_scan(z, float(threshold), float(drift)))

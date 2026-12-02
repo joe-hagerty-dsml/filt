@@ -39,3 +39,20 @@ def test_whole_sample_standardization_would_misfire():
     """Guards the bug the burn-in window exists to prevent."""
     x = np.concatenate([np.zeros(200), np.full(200, 6.0)])
     assert cusum(x, threshold=5.0, drift=0.5, target=0.0, sd=1.0)[0] >= 200
+
+
+def test_jit_and_python_paths_agree():
+    """Whether numba is installed must not change the answer."""
+    from filt._jit import HAVE_NUMBA
+    from filt.changepoint import _cusum_scan, cusum
+
+    rng = np.random.default_rng(11)
+    x = np.concatenate([rng.normal(0, 1, 300), rng.normal(4, 1, 300)])
+    jitted = cusum(x, threshold=5.0, drift=0.5)
+
+    if HAVE_NUMBA:
+        plain = _cusum_scan.py_func(
+            np.ascontiguousarray((x - x[:60].mean()) / x[:60].std(ddof=1)), 5.0, 0.5
+        )
+        assert list(plain) == jitted
+    assert jitted and 298 <= jitted[0] <= 320

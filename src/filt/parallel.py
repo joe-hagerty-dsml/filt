@@ -32,11 +32,37 @@ def default_workers() -> int:
     return max(1, (os.cpu_count() or 2) - 2)
 
 
+def _limit_worker_threads(n: int) -> None:
+    """Pool initializer: stop each worker spawning a full thread pool.
+
+    Without this, ``w`` worker processes each start a BLAS/OpenMP pool sized
+    to the whole machine - 14 workers x 16 threads is 224 threads fighting
+    over 16 cores, and the parallel run comes out *slower* than serial. This
+    is the single most common way process-level parallelism backfires on
+    numerical code.
+    """
+    for var in (
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+    ):
+        os.environ[var] = str(n)
+    try:  # env vars are read at import time, so also clamp live pools
+        import threadpoolctl
+
+        threadpoolctl.threadpool_limits(n)
+    except ImportError:
+        pass
+
+
 def map_solves(
     fn: Callable[[T], R],
     items: Sequence[T] | Iterable[T],
     n_jobs: int | None = None,
     chunksize: int = 1,
+    threads_per_worker: int = 1,
 ) -> list[R]:
     """Apply ``fn`` to each item, in parallel when it is worth it.
 
@@ -44,6 +70,11 @@ def map_solves(
     :func:`default_workers`. ``fn`` and the items must be picklable, which is
     why solve helpers in this package are module-level functions rather than
     closures.
+
+    ``threads_per_worker`` caps the BLAS/OpenMP threads each worker may start.
+    The default of 1 is deliberate: the alternative is every worker opening a
+    machine-sized thread pool and the run going slower than serial. Raise it
+    only when the tasks are few and each is itself BLAS-heavy.
     """
     items = list(items)
     if not items:
@@ -58,7 +89,12 @@ def map_solves(
     # started from a REPL, a notebook cell, or a piped script.
     ctx = get_context("forkserver" if sys.platform != "win32" else "spawn")
     try:
-        with ProcessPoolExecutor(max_workers=min(workers, len(items)), mp_context=ctx) as pool:
+        with ProcessPoolExecutor(
+            max_workers=min(workers, len(items)),
+            mp_context=ctx,
+            initializer=_limit_worker_threads,
+            initargs=(max(1, int(threads_per_worker)),),
+        ) as pool:
             return list(pool.map(fn, items, chunksize=chunksize))
     except (BrokenExecutor, RuntimeError, ImportError, AttributeError) as exc:
         # A pool can fail to start for reasons that have nothing to do with the

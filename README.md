@@ -95,6 +95,43 @@ The default stays float64, because revenue and state-of-charge arithmetic
 should not quietly lose precision to make a benchmark look good. Tests check
 that float32 still tracks the float64 reference.
 
+### CPU parallelism, for machines without a GPU
+
+Four complementary CPU paths, none of them requiring CUDA:
+
+| path | what it accelerates | measured here |
+|---|---|---|
+| `torch` CPU backend | threaded BLAS-3 | 2.1x on 4096² matmul |
+| `dask` backend | chunked / out-of-core / cluster arrays | arrays larger than RAM |
+| `numba` JIT | sequential scans NumPy cannot vectorise | **62x** on CUSUM |
+| `filt.parallel` | independent tasks across processes | scales with cores |
+
+**numba** matters because some kernels are irreducibly sequential - a CUSUM
+statistic depends on its own previous value, so there is no vectorised form
+and no array backend can help. Compiled, the loop runs 62x faster:
+
+| samples | pure Python | numba | |
+|---|---|---|---|
+| 1,000,000 | 578 ms | 9.3 ms | **62x** |
+| 5,000,000 | 2839 ms | 46 ms | **62x** |
+
+It is an optional dependency (`pip install "filt[numba]"`); without it the
+pure-Python path runs and the tests check both give identical answers.
+
+**Thread budgets are not optional.** `filt.parallel` caps BLAS/OpenMP threads
+per worker, defaulting to 1, because the obvious alternative is catastrophic:
+
+| 12 BLAS-heavy tasks, 16 cores | time | vs serial |
+|---|---|---|
+| serial (16 BLAS threads) | 0.73 s | 1.00x |
+| 12 workers x 16 threads each | 1.05 s | **0.70x - slower than serial** |
+| 12 workers x 1 thread each | 0.56 s | 1.32x |
+
+224 threads on 16 cores is not parallelism, it is contention. Process-level
+parallelism over numerical code is wrong by default unless the thread budget
+is managed, which is why it is handled in the library rather than left to the
+caller's environment variables.
+
 ### The bigger win was algorithmic
 
 A backend swap could not fix CRPS being `O(S^2)`. The spread term has an

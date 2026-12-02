@@ -261,8 +261,34 @@ def _build_cupy(device: str | None, precision: str = "float64") -> Backend:
 def _build_dask(device: str | None, precision: str = "float64") -> Backend:
     da = importlib.import_module("dask.array")
     ops = _numpy_like_ops(da, precision)
-    ops["quantile"] = lambda a, q, axis=None: da.percentile(a.ravel(), 100 * np.asarray(q))
-    ops["to_numpy"] = lambda a: np.asarray(a.compute() if hasattr(a, "compute") else a)
+
+    def _sort(a, axis=-1):
+        # dask has no general sort: rechunk so the sorted axis lives in one
+        # block, then sort each block with numpy.
+        arr = da.asarray(a)
+        return arr.rechunk({axis: -1}).map_blocks(np.sort, axis=axis, dtype=arr.dtype)
+
+    def _to_numpy(a):
+        return np.asarray(a.compute() if hasattr(a, "compute") else a)
+
+    def _dense(fn):
+        # Dense factorisations on a chunked array are not what dask is for;
+        # these shapes are small (state dimension, hierarchy width), so they
+        # are computed eagerly in numpy rather than faked lazily.
+        def inner(*args):
+            return fn(*[_to_numpy(x) for x in args])
+
+        return inner
+
+    ops["sort"] = _sort
+    ops["quantile"] = lambda a, q, axis=None: da.percentile(
+        da.asarray(a).ravel(), 100 * np.asarray(q)
+    )
+    ops["inv"] = _dense(np.linalg.inv)
+    ops["pinv"] = _dense(np.linalg.pinv)
+    ops["solve"] = _dense(np.linalg.solve)
+    ops["slogdet"] = _dense(np.linalg.slogdet)
+    ops["to_numpy"] = _to_numpy
     return Backend("dask", da, device or "cpu", ops, precision)
 
 
