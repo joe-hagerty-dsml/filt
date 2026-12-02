@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "filt: State-space, tail-risk and scoring primitives for energy modeling"
+abstract: "State-space, tail-risk and scoring primitives for energy modeling"
+authors:
+  - family-names: Hagerty
+    given-names: Joseph
+repository-code: "https://github.com/joe-hagerty-dsml/filt"
+url: "https://joe-hagerty-dsml.github.io"
+license: MIT
+version: "0.2.0"
+keywords:
+  - energy
+  - power-systems
+  - forecasting
+  - optimization
+  - machine-learning
