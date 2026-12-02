@@ -25,7 +25,7 @@ absent is simply not listed.
 | `torch` | `filt[torch]` | threaded CPU BLAS, CUDA/ROCm/MPS | per-call overhead on tiny arrays |
 | `cupy` | `filt[cuda]` | bandwidth-bound elementwise on NVIDIA | float64 on consumer cards |
 | `jax` | `filt[jax]` | XLA fusion of elementwise chains | first-call compile cost |
-| `dask` | `filt[dask]` | arrays larger than RAM, clusters | small dense factorisations |
+| `dask` | `filt[dask]` | arrays larger than RAM, clusters | small dense factorizations |
 
 ## Correctness first
 
@@ -35,7 +35,7 @@ Every backend is checked against NumPy on every kernel:
 pytest tests/test_backend.py -q
 ```
 
-The suite parametrises over whatever is installed, so adding a GPU to the
+The suite parametrizes over whatever is installed, so adding a GPU to the
 machine extends coverage automatically. A backend that drifts from the
 reference fails the build. **The fast path is never trusted blindly.**
 
@@ -58,7 +58,7 @@ accumulated over thousands of periods, where rounding compounds.
 Hardware: 16-core CPU with OpenBLAS, NVIDIA RTX 2070 (Turing), torch 2.8 CPU
 build, CuPy 14.2. Reproduce with `python benchmarks/bench_backends.py`.
 
-GPU timings synchronise the device before and after each measurement. Without
+GPU timings synchronize the device before and after each measurement. Without
 that you measure how fast Python can *queue* kernels, which is not a number
 worth publishing.
 
@@ -99,7 +99,7 @@ hardware before assuming a GPU helps.
 | 1,000,000 | 578 ms | 9.3 ms | 62× |
 | 5,000,000 | 2839 ms | 46 ms | 62× |
 
-A CUSUM statistic depends on its own previous value, so there is no vectorised
+A CUSUM statistic depends on its own previous value, so there is no vectorized
 form and no array backend can help. numba compiles the loop; without it the
 interpreted path runs and produces identical results.
 
@@ -121,7 +121,7 @@ spread term with its order-statistic identity did:
 
 Separate axis, separate tool — see `filt.parallel` in the
 [user guide](user-guide.md#7-filtparallel--independent-tasks-across-cores).
-Array backends parallelise *within* one operation; `map_solves` parallelises
+Array backends parallelize *within* one operation; `map_solves` parallelizes
 *across* independent tasks. Mind the thread budget: 12 workers × 16 BLAS
 threads on 16 cores measured **slower than serial**.
 

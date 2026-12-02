@@ -11,7 +11,7 @@ from filt._jit import maybe_jit
 def _cusum_scan(z: np.ndarray, threshold: float, drift: float) -> list[int]:
     """The sequential core: each step depends on the previous statistic.
 
-    No vectorised form exists, so this is a plain loop - compiled by numba
+    No vectorized form exists, so this is a plain loop - compiled by numba
     when it is installed, interpreted otherwise.
     """
     pos = 0.0

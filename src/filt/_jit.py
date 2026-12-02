@@ -1,7 +1,7 @@
 """Optional numba JIT.
 
 Some kernels here are genuinely sequential - a CUSUM statistic depends on its
-own previous value, so there is no vectorised form and no backend can help.
+own previous value, so there is no vectorized form and no backend can help.
 A Python loop over a million samples is the one place where NumPy's model
 breaks down entirely.
 

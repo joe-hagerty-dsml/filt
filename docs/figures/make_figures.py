@@ -320,9 +320,9 @@ def fig_cusum(mode: str) -> None:
     for label, idx in first.items():
         if idx is None:
             continue
-        colour = t["s1"] if label == "with slack" else t["s2"]
+        color = t["s1"] if label == "with slack" else t["s2"]
         bottom.scatter(
-            [idx], [threshold], s=42, color=colour, zorder=6, edgecolor=t["surface"], linewidth=1.5
+            [idx], [threshold], s=42, color=color, zorder=6, edgecolor=t["surface"], linewidth=1.5
         )
     if first["no slack"] is not None:
         bottom.annotate(

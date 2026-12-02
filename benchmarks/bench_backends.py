@@ -16,7 +16,7 @@ from filt.scoring import crps_ensemble
 def timed(fn, repeats: int = 3) -> float:
     """Best-of-N wall clock, with the device drained before and after.
 
-    GPU backends queue work asynchronously. Timing without a synchronise
+    GPU backends queue work asynchronously. Timing without a synchronize
     measures how fast Python can launch kernels, which is not a number anyone
     should publish.
     """

@@ -2,7 +2,7 @@
 
 This is the long version. Every estimator in `filt` is derived here from its
 starting assumptions, with the intermediate steps written out, because the
-intermediate steps are where the modelling decisions actually live. If you only
+intermediate steps are where the modeling decisions actually live. If you only
 want to call the functions, [the user guide](user-guide.md) is the shorter
 document.
 
@@ -110,8 +110,8 @@ $$
 P_{t|t} = P_{t|t-1} - K_t S_t K_t^\top = (I - K_t H)P_{t|t-1}
 $$
 
-That is the entire filter. No optimisation was performed — the Kalman gain is
-not chosen to minimise anything here, it *is* the conditional mean under the
+That is the entire filter. No optimization was performed — the Kalman gain is
+not chosen to minimize anything here, it *is* the conditional mean under the
 Gaussian assumption.
 
 ### 1.4 The same gain from a different direction
@@ -119,7 +119,7 @@ Gaussian assumption.
 It is worth knowing that the gain also falls out of a least-squares argument
 that never mentions Gaussianity. Suppose we insist on a linear update
 $\hat x_{t|t} = \hat x_{t|t-1} + K e_t$ for some matrix $K$ to be chosen, and
-minimise the expected squared error $\operatorname{tr} P_{t|t}(K)$. Expanding,
+minimize the expected squared error $\operatorname{tr} P_{t|t}(K)$. Expanding,
 
 $$
 P_{t|t}(K) = (I - KH)P_{t|t-1}(I - KH)^\top + KRK^\top
@@ -165,7 +165,7 @@ $$
 This is the **prediction-error decomposition**, and it is the reason a Kalman
 filter is a *statistical* tool and not merely a smoother: running the filter
 yields the exact likelihood of the data under the model, with no approximation,
-so $Q$, $R$, and any structural parameters can be estimated by maximising it.
+so $Q$, $R$, and any structural parameters can be estimated by maximizing it.
 
 `KalmanFilter.filter` returns this as `loglik`; the
 [user guide](user-guide.md#2-kalmanfilter--linear-gaussian-filtering) shows a
@@ -181,7 +181,7 @@ seven-line maximum-likelihood fit built on it.
 A level that steps from 7 to 9.5 at period 120, observed with noise of standard
 deviation 1.2. The filter was never told a step would happen. It tracks it
 anyway, over roughly ten periods, and the posterior band widens briefly while
-it does — which is exactly the behaviour you want from an honest uncertainty
+it does — which is exactly the behavior you want from an honest uncertainty
 estimate.
 
 The speed of that adjustment is set by the ratio $Q/R$, often called the
@@ -208,15 +208,15 @@ state-space model goes wrong; fitting it by maximum likelihood is the fix.
 
 ### 2.1 What "proper" means, and why it matters here
 
-A scoring rule $S(F, y)$ penalises a predictive distribution $F$ given the
-realisation $y$. It is **proper** if, when the truth is $G$, the expected score
-$\mathbb{E}_{y\sim G}[S(F,y)]$ is minimised at $F = G$, and **strictly proper**
-if that minimiser is unique.
+A scoring rule $S(F, y)$ penalizes a predictive distribution $F$ given the
+realization $y$. It is **proper** if, when the truth is $G$, the expected score
+$\mathbb{E}_{y\sim G}[S(F,y)]$ is minimized at $F = G$, and **strictly proper**
+if that minimizer is unique.
 
 The property is not academic. An improper rule rewards a forecaster for
 reporting something other than their true belief — and the forecaster does not
-have to be dishonest for this to bite, only to be optimising the metric you
-gave them. Mean absolute error, applied to a distribution, is minimised by
+have to be dishonest for this to bite, only to be optimizing the metric you
+gave them. Mean absolute error, applied to a distribution, is minimized by
 reporting the conditional median as a point and nothing else; it is completely
 indifferent to the spread. For anyone sizing a battery position or a hedge, the
 spread *is* the decision-relevant part.
@@ -234,7 +234,7 @@ q\,(y - \hat y_q), & y \ge \hat y_q \\
 = \max\big(q(y - \hat y_q),\; (q-1)(y - \hat y_q)\big)
 $$
 
-**Why it is minimised at the true quantile.** Differentiate the expected loss
+**Why it is minimized at the true quantile.** Differentiate the expected loss
 with respect to the prediction:
 
 $$
@@ -245,7 +245,7 @@ $$
 
 Setting this to zero gives $F(\hat y_q) = q$, so the optimum is the
 $q$-quantile. The asymmetry is the mechanism: at $q = 0.9$, falling short is
-penalised nine times as heavily as overshooting by the same margin, which is
+penalized nine times as heavily as overshooting by the same margin, which is
 what pushes the estimate up into the tail.
 
 ### 2.3 CRPS from its definition
@@ -258,13 +258,13 @@ $$
 $$
 
 the squared distance between the forecast CDF and the step function the
-realisation turned out to be.
+realization turned out to be.
 
 **Reduction to MAE.** Take $F$ deterministic at $\mu$, so
 $F(z) = \mathbf{1}\{z \ge \mu\}$. The integrand is 1 wherever the two steps
 disagree and 0 elsewhere, and they disagree exactly on the interval between
 $\mu$ and $y$. Hence $\mathrm{CRPS} = |y - \mu|$, and CRPS is a strict
-generalisation of absolute error to distributions. This is the sanity check in
+generalization of absolute error to distributions. This is the sanity check in
 `test_crps_single_member_equals_mae`.
 
 **The ensemble form.** For an $m$-member ensemble the standard identity is
@@ -285,7 +285,7 @@ widens the ensemble improves nothing in the first term and pays in the second.
   <img alt="As ensemble spread grows from 1 to 40, CRPS rises steeply and almost linearly while the MAE of the ensemble mean stays nearly flat." src="figures/sharpness-light.svg">
 </picture>
 
-The same centred ensemble, widened. MAE barely moves — the ensemble *mean* is
+The same centerd ensemble, widened. MAE barely moves — the ensemble *mean* is
 still accurate — while CRPS degrades almost linearly in the spread. Ranking
 these forecasts on MAE would call them equivalent. They are not: the widest one
 tells a storage operator almost nothing about whether to hold charge.
@@ -334,7 +334,7 @@ pairwise comparison.
 Both forms are implemented. `method="pairwise"` is retained not for
 compatibility but as the thing the default is checked against —
 `test_sorted_and_pairwise_agree` requires them to match to $10^{-12}$ — and
-because it is the form that generalises to weighted ensembles, which the
+because it is the form that generalizes to weighted ensembles, which the
 identity does not.
 
 ### 2.6 Coverage, and what it cannot tell you
@@ -379,14 +379,14 @@ G_{\xi,\beta}(y) =
 \end{cases}
 $$
 
-This is the generalised Pareto family, and the convergence is the reason the
+This is the generalized Pareto family, and the convergence is the reason the
 approach works at all: it means we do not have to know the parent distribution
 to model its tail, only to choose a threshold high enough for the limit to have
 taken effect.
 
 The shape parameter $\xi$ sorts the world into three cases:
 
-| $\xi$ | Tail | Behaviour | Examples |
+| $\xi$ | Tail | Behavior | Examples |
 |---|---|---|---|
 | $> 0$ | heavy | power law, moments above $1/\xi$ diverge | price spikes, wind gusts, flood |
 | $= 0$ | light | exponential decay | many aggregate processes |
@@ -453,7 +453,7 @@ genuinely in the tail, but noisy, because there are few of them. Large $k$
 reaches down into the body of the distribution, where the power-law
 approximation does not hold, and the estimate becomes biased. The standard
 practice is to read the stable region off a plot like this one — which is a
-judgement, and should be reported as one.
+judgment, and should be reported as one.
 
 **References.** Pickands (1975); Balkema & de Haan (1974); Hill (1975); Coles
 (2001), §4; Embrechts, Klüppelberg & Mikosch (1997), §6 for the regular
@@ -479,7 +479,7 @@ $$
 = \delta\left(z_t - \frac{\delta}{2}\right)
 $$
 
-writing $z_t = (y_t - \mu_0)/\sigma$ for the standardised observation. Page's
+writing $z_t = (y_t - \mu_0)/\sigma$ for the standardized observation. Page's
 sequential test accumulates these and resets at zero, so with the positive
 factor $\delta$ absorbed into the threshold,
 
@@ -518,12 +518,12 @@ to *start* below its own average. Every early observation then contributes a
 negative $z_t$ to the downward statistic, and the detector fires near $t = 0$ —
 pointing at the wrong end of the series. `cusum` therefore estimates $\mu_0$
 and $\sigma_0$ from a burn-in window, 10% of the series by default, and
-`test_whole_sample_standardization_would_misfire` pins the bad behaviour so a
+`test_whole_sample_standardization_would_misfire` pins the bad behavior so a
 future refactor cannot reintroduce it.
 
 ### 4.3 Why this one is JIT-compiled
 
-$C^+_t$ depends on $C^+_{t-1}$. There is no vectorised form, and no array
+$C^+_t$ depends on $C^+_{t-1}$. There is no vectorized form, and no array
 backend — threads, GPU or cluster — can help with a dependency chain. It is the
 one place in the library where a Python loop is unavoidable, so numba compiles
 it when available: 578 ms to 9.3 ms at $10^6$ samples, with the interpreted

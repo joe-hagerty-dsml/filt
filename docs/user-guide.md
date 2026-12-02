@@ -36,7 +36,7 @@ here and expensive to debug three libraries downstream:
 | `index` length ≠ `n_periods` | `ValueError` |
 | `unit` empty | `ValueError` |
 
-**Why the unit is mandatory.** The expensive mistake in energy modelling is
+**Why the unit is mandatory.** The expensive mistake in energy modeling is
 passing MW where USD/MWh is expected: dimensionally wrong, numerically
 plausible, invisible downstream. Consumers check it (`arb` refuses a
 non-price `ScenarioSet`), which only works if it is always populated.
@@ -61,13 +61,13 @@ out["loglik"]       # scalar Gaussian log-likelihood
 ```
 
 **Fitting parameters.** `loglik` is the exact likelihood, so $Q$ and $R$ can
-be fitted by any optimiser:
+be fitted by any optimizer:
 
 ```python
 from scipy.optimize import minimize
 
 def nll(theta):
-    q, r = np.exp(theta)                      # positivity by parameterisation
+    q, r = np.exp(theta)                      # positivity by parameterization
     return -KalmanFilter([[1.0]], [[1.0]], [[q]], [[r]]).filter(y)["loglik"]
 
 q_hat, r_hat = np.exp(minimize(nll, x0=[np.log(0.01), np.log(0.25)]).x)
@@ -110,7 +110,7 @@ Use `pairwise` only to verify, or when you want the chunked memory profile.
 
 - **CRPS** is in forecast units, reduces to MAE for a single member, and
   rewards sharpness as well as accuracy. This is the number to rank on.
-- **Pinball at 10/90** exposes tail behaviour that a mean-centred score hides.
+- **Pinball at 10/90** exposes tail behavior that a mean-centerd score hides.
   Dispatch and bidding live in the tails.
 - **Coverage** is a calibration check, not a score — a very wide interval has
   perfect coverage and no value. Always read it next to CRPS.
@@ -156,7 +156,7 @@ walk whose maximum grows like $\sqrt{T}$, so it will eventually cross any
 threshold on noise alone. The convention is half the shift you want to catch.
 
 **In-control parameters come from a burn-in window** (10% of the series by
-default), not the whole sample. Standardising against the full sample makes a
+default), not the whole sample. Standardizing against the full sample makes a
 series that shifts upward look as though it *started* low, and the detector
 fires at $t\approx0$.
 
@@ -217,7 +217,7 @@ warning rather than failing.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| CRPS looks impossibly good | Ensemble contains the realisation | Check your split for leakage |
+| CRPS looks impossibly good | Ensemble contains the realization | Check your split for leakage |
 | `cusum` fires immediately | In-control mean taken from the whole sample | Use the burn-in default, or pass `target`/`sd` |
 | `cusum` fires constantly | `drift=0` | Set `drift ≈ δ/2` |
 | GPU slower than CPU | float64 on a consumer card | `precision="float32"`, or stay on CPU |

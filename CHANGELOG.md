@@ -15,7 +15,7 @@ All notable changes to `filt` are recorded here, following
 - `filt.parallel`: process pool for task-level work, with per-worker thread
   budgets to prevent BLAS oversubscription.
 - Optional `numba` JIT for irreducibly sequential kernels.
-- `benchmarks/bench_backends.py` with device-synchronised timings.
+- `benchmarks/bench_backends.py` with device-synchronized timings.
 
 ### Changed
 - `crps_ensemble` defaults to the order-statistic identity, reducing the

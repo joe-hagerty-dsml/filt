@@ -47,8 +47,8 @@ print(f"CRPS: {crps_ensemble(truth, forecast.values):.3f} USD/MWh")
 
 CRPS is in the units of the forecast. Lower is better, zero is a perfect
 deterministic forecast, and — importantly — it rewards a *sharp* distribution,
-not just an accurate centre. A forecast that hedges by widening its spread
-scores worse, which is the behaviour you want when the number feeds a dispatch
+not just an accurate center. A forecast that hedges by widening its spread
+scores worse, which is the behavior you want when the number feeds a dispatch
 or bidding decision.
 
 ## A five-minute tour
@@ -116,7 +116,7 @@ python benchmarks/bench_backends.py    # timings on your hardware
 | Check the mathematics | [Mathematical reference](theory.md) |
 | Run on a GPU or cluster | [Backends and performance](backends.md) |
 | Understand the design | [Architecture](ARCHITECTURE.md) |
-| Verify behaviour yourself | [User acceptance tests](uat.md) |
+| Verify behavior yourself | [User acceptance tests](uat.md) |
 
 ## Getting help
 

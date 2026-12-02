@@ -42,7 +42,7 @@ print(f"CRPS: {crps_ensemble(truth, forecast.values):.3f} USD/MWh")
 
 Three decisions shape the library:
 
-**Proper scoring, not point error.** Minimising MAE drives a forecast to the
+**Proper scoring, not point error.** Minimizing MAE drives a forecast to the
 conditional median and says nothing about spread — which is the information a
 dispatch or bidding decision actually consumes. CRPS and pinball loss are the
 ranking metrics here; point error is reported but never ranked on.
@@ -63,7 +63,7 @@ order statistics:
 | 4096 × 168 | 7066 ms | 10.3 ms | **688×** |
 
 A GPU adds 19× on top of the slow formulation and ~3× on the fast one, because
-at 10 ms there is nothing left to parallelise. Both forms ship, and the
+at 10 ms there is nothing left to parallelize. Both forms ship, and the
 pairwise one is what the default is verified against. Full measurements in
 [docs/backends.md](docs/backends.md).
 
@@ -108,7 +108,7 @@ Four libraries that compose, plus two that feed them:
 | [`nodal`](https://github.com/joe-hagerty-dsml/nodal) | multi-ISO price forecasting and benchmark harness |
 | [`firm`](https://github.com/joe-hagerty-dsml/firm) | coherent probabilistic renewable generation forecasting |
 | [`arb`](https://github.com/joe-hagerty-dsml/arb) | degradation-aware battery dispatch and capture-rate backtests |
-| [`hzrd`](https://github.com/joe-hagerty-dsml/hzrd) | physics-first spatio-temporal hazard modelling |
+| [`hzrd`](https://github.com/joe-hagerty-dsml/hzrd) | physics-first spatio-temporal hazard modeling |
 | [`rsk`](https://github.com/joe-hagerty-dsml/rsk) | actuarial risk, capital and allocation for energy assets |
 
 ## License

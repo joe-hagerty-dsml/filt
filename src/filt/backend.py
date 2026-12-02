@@ -272,7 +272,7 @@ def _build_dask(device: str | None, precision: str = "float64") -> Backend:
         return np.asarray(a.compute() if hasattr(a, "compute") else a)
 
     def _dense(fn):
-        # Dense factorisations on a chunked array are not what dask is for;
+        # Dense factorizations on a chunked array are not what dask is for;
         # these shapes are small (state dimension, hierarchy width), so they
         # are computed eagerly in numpy rather than faked lazily.
         def inner(*args):
