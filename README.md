@@ -73,7 +73,7 @@ pairwise one is what the default is verified against. Full measurements in
 |---|---|
 | [Getting started](docs/getting-started.md) | Install, first result, five-minute tour |
 | [User guide](docs/user-guide.md) | Every public API, with failure modes |
-| [Mathematical reference](docs/theory.md) | Derivations, estimators, citations |
+| [Mathematical reference](docs/theory.md) | Full derivations, with figures regenerated from [`docs/figures/make_figures.py`](docs/figures/make_figures.py) |
 | [Backends and performance](docs/backends.md) | CPU, GPU and cluster execution, measured |
 | [Architecture](docs/ARCHITECTURE.md) | Module boundaries and design rationale |
 | [Acceptance tests](docs/uat.md) | Scenarios traced to automated tests |
