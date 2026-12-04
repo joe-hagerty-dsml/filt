@@ -4,14 +4,16 @@ build-backend = "hatchling.build"
 
 [project]
 name = "filt"
-version = "0.2.0"
+version = "0.3.0"
 description = "State-space, tail-risk, and scoring primitives for energy modeling"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Joseph Hagerty", email = "joe.hagerty.dsml@gmail.com" }]
 dependencies = [
-    "numpy>=1.26"
+    "numpy>=1.26",
+    # GPD maximum likelihood and profile intervals
+    "scipy>=1.11"
 ]
 
 [project.optional-dependencies]

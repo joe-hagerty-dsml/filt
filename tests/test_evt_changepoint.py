@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from filt.changepoint import cusum
 from filt.evt import gpd_moment_fit, hill_estimator, peaks_over_threshold
@@ -58,3 +59,88 @@ def test_jit_and_python_paths_agree():
     # At this drift the statistic also trips on noise before the shift, so
     # assert the shift is detected - not that it is the first detection.
     assert any(300 <= hit <= 340 for hit in jitted)
+
+
+class TestGeneralizedParetoMLE:
+    @staticmethod
+    def _gpd_sample(xi, beta, n=4000, seed=0):
+        """Inverse-CDF sampling from the GPD, so the truth is exact."""
+        u = np.random.default_rng(seed).random(n)
+        if abs(xi) < 1e-12:
+            return -beta * np.log(1 - u)
+        return beta / xi * ((1 - u) ** (-xi) - 1)
+
+    def test_recovers_a_heavy_tail(self):
+        from filt.evt import gpd_mle
+
+        y = self._gpd_sample(0.3, 2.0)
+        fit = gpd_mle(y)
+        assert fit["converged"]
+        assert abs(fit["xi"] - 0.3) < 0.06
+        assert abs(fit["beta"] - 2.0) < 0.25
+
+    def test_works_where_the_moment_estimator_cannot(self):
+        """xi >= 0.5 has no finite variance, so moments are undefined there."""
+        from filt.evt import gpd_mle, gpd_moment_fit
+
+        y = self._gpd_sample(0.7, 1.5, n=6000, seed=3)
+        fit = gpd_mle(y)
+        assert abs(fit["xi"] - 0.7) < 0.12
+        moment_xi, _ = gpd_moment_fit(y)
+        assert abs(moment_xi - 0.7) > abs(fit["xi"] - 0.7)
+
+    def test_likelihood_is_infinite_outside_the_support(self):
+        from filt.evt import gpd_nll
+
+        y = np.array([1.0, 2.0, 50.0])
+        assert np.isinf(gpd_nll((-0.5, 1.0), y))  # bounded above at 2.0
+        assert np.isinf(gpd_nll((0.2, -1.0), y))  # negative scale
+
+    def test_mle_beats_moments_on_likelihood_by_construction(self):
+        from filt.evt import gpd_mle, gpd_moment_fit, gpd_nll
+
+        y = self._gpd_sample(0.25, 3.0, seed=5)
+        mle = gpd_mle(y)
+        xi_m, beta_m = gpd_moment_fit(y)
+        assert -gpd_nll((mle["xi"], mle["beta"]), y) >= -gpd_nll((xi_m, beta_m), y)
+
+    def test_profile_interval_brackets_the_estimate_and_the_truth(self):
+        from filt.evt import gpd_mle, gpd_profile_interval
+
+        y = self._gpd_sample(0.3, 2.0, n=5000, seed=1)
+        lo, hi = gpd_profile_interval(y)
+        assert lo < gpd_mle(y)["xi"] < hi
+        assert lo < 0.3 < hi
+
+    def test_profile_interval_is_asymmetric_as_the_likelihood_is(self):
+        from filt.evt import gpd_mle, gpd_profile_interval
+
+        y = self._gpd_sample(0.4, 2.0, n=2000, seed=2)
+        xi_hat = gpd_mle(y)["xi"]
+        lo, hi = gpd_profile_interval(y)
+        assert (hi - xi_hat) > (xi_hat - lo), "the upper arm should be the longer one"
+
+    def test_return_level_extrapolates_beyond_the_sample_maximum(self):
+        from filt.evt import gpd_mle, return_level
+
+        y = self._gpd_sample(0.3, 2.0, seed=4)
+        fit = gpd_mle(y)
+        # Every draw here IS an exceedance of the zero threshold, so the
+        # exceedance rate is 1. Passing the rate for some higher threshold
+        # would ask for a different - and much lower - quantile.
+        level = return_level(
+            fit["xi"], fit["beta"], threshold=0.0, exceedance_rate=1.0, return_period=10_000
+        )
+        assert level > y.max()
+
+    def test_return_level_refuses_a_period_shorter_than_the_data_supports(self):
+        from filt.evt import return_level
+
+        with pytest.raises(ValueError, match="shorter than the mean time"):
+            return_level(0.2, 2.0, threshold=10.0, exceedance_rate=0.01, return_period=50)
+
+    def test_mle_needs_enough_exceedances_to_be_meaningful(self):
+        from filt.evt import gpd_mle
+
+        with pytest.raises(ValueError, match="at least five"):
+            gpd_mle(np.array([1.0, 2.0]))
