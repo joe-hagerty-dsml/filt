@@ -120,7 +120,7 @@ spread term with its order-statistic identity did:
 ## Task-level parallelism
 
 Separate axis, separate tool — see `filt.parallel` in the
-[user guide](user-guide.md#7-filtparallel--independent-tasks-across-cores).
+[user guide](user-guide.md#8-filtparallel--independent-tasks-across-cores).
 Array backends parallelize *within* one operation; `map_solves` parallelizes
 *across* independent tasks. Mind the thread budget: 12 workers × 16 BLAS
 threads on 16 cores measured **slower than serial**.

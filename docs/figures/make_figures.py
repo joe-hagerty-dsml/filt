@@ -74,6 +74,10 @@ def styled(mode: str, figsize=(7.2, 4.0), nrows=1, ncols=1, **kw):
     return fig, axes, t
 
 
+def title(ax, text, t):
+    ax.set_title(text, color=t["ink"], fontsize=11, loc="left", pad=10)
+
+
 def save(fig, name: str, mode: str) -> None:
     """Write one SVG, without the creation timestamp matplotlib adds by default.
 
@@ -405,12 +409,145 @@ def fig_complexity(mode: str) -> None:
     save(fig, "crps-complexity", mode)
 
 
+# ---------------------------------------------------------------------------
+# 6. The shape parameter's interval is not symmetric
+# ---------------------------------------------------------------------------
+def fig_profile(mode: str) -> None:
+    """Why the profile interval, and not a Wald one.
+
+    A Wald interval assumes the log-likelihood is quadratic near its maximum.
+    For the GPD shape parameter it is not: the upper arm is longer, so a
+    symmetric interval understates how heavy the tail might be - the direction
+    that matters for a reserve or capital number.
+    """
+    from scipy.stats import chi2, genpareto
+
+    from filt.evt import gpd_mle, gpd_profile_interval
+
+    rng = np.random.default_rng(3)
+    true_xi, true_beta = 0.35, 20.0
+    exceed = genpareto.rvs(true_xi, scale=true_beta, size=180, random_state=rng)
+
+    fit = gpd_mle(exceed)
+    lo, hi = gpd_profile_interval(exceed, level=0.95)
+    cut = fit["loglik"] - 0.5 * float(chi2.ppf(0.95, df=1))
+
+    # Profile the likelihood across a grid, re-optimizing beta at each xi.
+    from scipy.optimize import minimize_scalar
+
+    from filt.evt import gpd_nll
+
+    xis = np.linspace(fit["xi"] - 0.45, fit["xi"] + 0.75, 240)
+    profile = np.empty(xis.size)
+    for i, xi in enumerate(xis):
+        r = minimize_scalar(
+            lambda b, _xi=xi: gpd_nll((_xi, b), exceed),
+            bounds=(1e-6, 10 * float(np.mean(exceed)) + 10.0),
+            method="bounded",
+        )
+        profile[i] = -r.fun
+
+    # The Wald interval, for comparison: a quadratic through the maximum with
+    # the observed curvature.
+    window = np.abs(xis - fit["xi"]) < 0.08
+    curv = np.polyfit(xis[window] - fit["xi"], profile[window], 2)[0]
+    se = float(np.sqrt(-1.0 / (2.0 * curv)))
+    wald = (fit["xi"] - 1.96 * se, fit["xi"] + 1.96 * se)
+
+    fig, ax, t = styled(mode, figsize=(7.4, 4.2))
+    ax.plot(xis, profile, color=t["s1"], linewidth=2.0)
+    ax.axhline(cut, color=t["ink2"], linewidth=1.2, linestyle="--")
+    ax.axvline(fit["xi"], color=t["ink"], linewidth=1.0)
+
+    ax.axvspan(lo, hi, color=t["s1"], alpha=0.14, linewidth=0, label="profile interval")
+    for i, x in enumerate((wald[0], wald[1])):
+        ax.axvline(
+            x,
+            color=t["s2"],
+            linewidth=1.4,
+            linestyle=":",
+            label="Wald interval" if i == 0 else None,
+        )
+    leg = ax.legend(frameon=False, fontsize=9, loc="upper right")
+    for text in leg.get_texts():
+        text.set_color(t["ink2"])
+
+    ax.set_ylim(cut - 6.0, fit["loglik"] + 1.5)
+    ax.set_xlabel("GPD shape parameter $\\xi$")
+    ax.set_ylabel("profile log-likelihood")
+    ax.annotate(
+        f"profile  [{lo:.3f}, {hi:.3f}]\n"
+        f"Wald     [{wald[0]:.3f}, {wald[1]:.3f}]\n"
+        f"upper arm {(hi - fit['xi']) / (fit['xi'] - lo):.2f}x the lower",
+        xy=(0.02, 0.04),
+        xycoords="axes fraction",
+        color=t["ink2"],
+        fontsize=9,
+    )
+    ax.set_title(
+        f"Asymmetric by construction - true $\\xi$ = {true_xi}, estimate {fit['xi']:.3f}",
+        color=t["ink"],
+        fontsize=11,
+        loc="left",
+        pad=10,
+    )
+    save(fig, "profile-likelihood", mode)
+
+
+# ---------------------------------------------------------------------------
+# 7. Filtered against smoothed, and why the difference is not cosmetic
+# ---------------------------------------------------------------------------
+def fig_markov(mode: str) -> None:
+    from filt.markov import fit_two_state, simulate_two_state
+
+    y, truth = simulate_two_state(
+        n=600,
+        mu=(0.0, 4.0),
+        sigma=(1.0, 1.6),
+        p_stay=(0.985, 0.93),
+        seed=4,
+    )
+
+    fit = fit_two_state(y)
+    model = fit["model"]
+    filtered = model.filter(y)["filtered"][:, 1]
+    smoothed = model.smooth(y)["smoothed"][:, 1]
+
+    fig, axes, t = styled(mode, figsize=(7.6, 5.4), nrows=3, sharex=True)
+    top, mid, bot = axes
+    x = np.arange(len(y))
+
+    spans = np.flatnonzero(np.diff(np.concatenate([[0], truth, [0]])) != 0).reshape(-1, 2)
+    for ax in axes:
+        for a, b in spans:
+            ax.axvspan(a, b, color=t["s3"], alpha=0.16, linewidth=0)
+
+    top.plot(x, y, color=t["ink2"], linewidth=0.8)
+    top.set_ylabel("observation")
+    agree = float(np.mean(model.viterbi(y) == truth))
+    title(top, f"Shading is the true high regime; Viterbi recovers {agree:.1%}", t)
+
+    mid.fill_between(x, 0, filtered, color=t["s1"], alpha=0.75, linewidth=0)
+    mid.set_ylim(0, 1)
+    mid.set_ylabel("filtered")
+    title(mid, "filter() - conditions on the past only, so a backtest may use it", t)
+
+    bot.fill_between(x, 0, smoothed, color=t["s2"], alpha=0.75, linewidth=0)
+    bot.set_ylim(0, 1)
+    bot.set_ylabel("smoothed")
+    bot.set_xlabel("period")
+    title(bot, "smooth() - conditions on the whole sample, so a backtest may not", t)
+    save(fig, "markov-regimes", mode)
+
+
 FIGURES = {
     "sharpness": fig_sharpness,
     "kalman": fig_kalman,
     "hill-plot": fig_hill,
     "cusum": fig_cusum,
     "crps-complexity": fig_complexity,
+    "profile-likelihood": fig_profile,
+    "markov-regimes": fig_markov,
 }
 
 

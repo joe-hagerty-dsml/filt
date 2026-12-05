@@ -13,7 +13,7 @@ belongs downstream.
 | `scoring` | pinball, CRPS, coverage | `nodal`, `firm` |
 | `evt` | POT, Hill, GPD tails | `nodal` (scarcity), `rsk` |
 | `changepoint` | CUSUM | `nodal`, `firm` |
-| `markov` | regime switching (v0.2) | `nodal` |
+| `markov` | regime switching: filter, smooth, Viterbi, Baum-Welch | `nodal` |
 
 ## Validation stance
 

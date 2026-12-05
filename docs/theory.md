@@ -422,8 +422,44 @@ $$
 
 It is cheap, has a closed form, and needs no starting values. It also inherits
 the restriction $\xi < 1/2$ from the variance it uses, and it is less efficient
-than maximum likelihood. Both facts are in the docstring; MLE with profile
-confidence intervals is the v0.2 item.
+than maximum likelihood. Keep it as a cross-check against `gpd_mle`: the two
+disagreeing by much indicates the threshold is wrong, not that one estimator
+is broken.
+
+### 3.2a Maximum likelihood, and an interval that is not symmetric
+
+`gpd_mle` maximizes the GPD log-likelihood directly. One implementation
+detail is load-bearing: the negative log-likelihood returns $+\infty$ outside
+the support rather than a finite value, because a finite penalty is something
+an optimizer will happily walk toward when the gradient points that way.
+
+The shape parameter is the single number deciding how heavy the tail is, and
+it is estimated from the handful of observations above the threshold, so a
+point estimate without an interval says very little. `gpd_profile_interval`
+inverts the likelihood-ratio test:
+
+$$
+\left\{\xi : \; \ell_p(\xi) \ge \ell(\hat\xi, \hat\beta)
+   - \tfrac12 \chi^2_{1, 1-\alpha} \right\},
+\qquad
+\ell_p(\xi) = \max_{\beta} \ell(\xi, \beta)
+$$
+
+with $\beta$ re-optimized at every $\xi$ on the grid.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/profile-likelihood-dark.svg">
+  <img alt="Profile log-likelihood against the GPD shape parameter, with a horizontal cut at the chi-squared threshold. The profile interval is visibly asymmetric, extending further above the maximum-likelihood estimate than below it, with a symmetric Wald interval overlaid for comparison." src="figures/profile-likelihood-light.svg">
+</picture>
+
+The asymmetry is not a quirk of one sample. The log-likelihood in $\xi$ is
+skewed because a heavier tail is always *less* sharply ruled out by a finite
+sample than a lighter one — there is simply less evidence against it. On the
+180 exceedances plotted, the upper arm of the profile interval is 1.37 times
+the lower, and the Wald interval sits below the profile at both ends. A
+symmetric interval therefore understates how heavy the tail might be, which
+is the direction that matters when the number feeds a reserve or a capital
+requirement.
 
 ### 3.3 The Hill estimator, and the choice of $k$
 

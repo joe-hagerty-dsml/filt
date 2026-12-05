@@ -120,12 +120,20 @@ Use `pairwise` only to verify, or when you want the chunked memory profile.
 ## 4. `filt.evt` — tail estimation
 
 ```python
-from filt.evt import peaks_over_threshold, hill_estimator, gpd_moment_fit
+from filt.evt import (
+    gpd_mle, gpd_moment_fit, gpd_profile_interval,
+    hill_estimator, peaks_over_threshold, return_level,
+)
 
 u = np.quantile(prices, 0.98)
 exceed = peaks_over_threshold(prices, threshold=u)
-xi, beta = gpd_moment_fit(exceed)       # shape, scale
-alpha = hill_estimator(prices, k=500)   # tail index, xi = 1/alpha
+
+fit = gpd_mle(exceed)                        # {'xi', 'beta', 'loglik', ...}
+lo, hi = gpd_profile_interval(exceed)        # interval on the shape parameter
+level = return_level(fit, u, len(prices), period=100)   # the 1-in-100 value
+
+xi, beta = gpd_moment_fit(exceed)            # moment estimator, for comparison
+alpha = hill_estimator(prices, k=500)        # tail index, xi = 1/alpha
 ```
 
 **Choosing the threshold** is the hard part, and no estimator can do it for
@@ -137,11 +145,102 @@ too high leaves too few exceedances.
 $\hat\alpha$ against $k$ and read off the stable region.
 
 The moment estimator requires finite variance ($\xi < 1/2$) and is less
-efficient than maximum likelihood, which lands in v0.2.
+efficient than `gpd_mle`. Keep it as a cross-check: the two disagreeing by
+much is a sign the threshold is wrong, not that one estimator is broken.
+
+### Report an interval on the shape, not a point
+
+```python
+lo, hi = gpd_profile_interval(exceed, level=0.95)
+```
+
+The shape parameter $\xi$ is the single number that decides how heavy the
+tail is, and it is estimated from the handful of observations above the
+threshold — so a point estimate without an interval is close to meaningless.
+
+**Use the profile interval rather than a Wald one.** A Wald interval assumes
+the log-likelihood is quadratic near its maximum; for $\xi$ it is markedly
+asymmetric, with a longer upper arm. A symmetric interval therefore
+understates how heavy the tail might be, which is the direction that matters
+for a capital or reserve number. `gpd_profile_interval` inverts the
+likelihood-ratio test instead: it returns the set of $\xi$ whose maximized
+log-likelihood, with $\beta$ re-optimized at each point, falls within
+$\chi^2_1$ of the global maximum.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/profile-likelihood-dark.svg">
+  <img alt="Profile log-likelihood against the GPD shape parameter, with a horizontal cut at the chi-squared threshold. The profile interval is visibly asymmetric, extending further above the maximum-likelihood estimate than below it, while a symmetric Wald interval is overlaid for comparison." src="figures/profile-likelihood-light.svg">
+</picture>
+
+### Return levels
+
+```python
+return_level(fit, threshold=u, n_total=len(prices), period=100)
+```
+
+Raises rather than extrapolating when the requested return period is shorter
+than the mean time between exceedances — a 1-in-2-year level computed from
+data with one exceedance every three years is not an estimate, it is an
+invitation.
 
 ---
 
-## 5. `filt.changepoint` — CUSUM
+## 5. `filt.markov` — regime switching
+
+```python
+from filt import MarkovSwitching, fit_two_state, simulate_two_state
+
+fit = fit_two_state(y)                    # Baum-Welch (EM)
+model: MarkovSwitching = fit["model"]
+fit["converged"]                          # not just "it stopped"
+
+probs = model.filter(y)["filtered"]       # (T, k) - conditions on the past only
+smoothed = model.smooth(y)["smoothed"]    # (T, k) - conditions on the whole sample
+path = model.viterbi(y)                   # the single most likely state path
+model.expected_duration()                 # mean dwell time, per state
+model.stationary()                        # long-run state shares
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/markov-regimes-dark.svg">
+  <img alt="Three stacked panels: a simulated two-regime series with the true high-regime spans shaded, the filtered probability of the high regime, and the smoothed probability, which is visibly cleaner and switches earlier." src="figures/markov-regimes-light.svg">
+</picture>
+
+**Filtered or smoothed is not a style choice.** `filter` conditions only on
+observations up to each point, so it can be produced in real time and used
+inside a backtest. `smooth` conditions on the whole sample, which makes it
+strictly better as a description of what happened and unusable as a signal —
+substituting it into a backtest leaks the future and will quietly inflate
+every score downstream. The figure shows the gap: the smoothed series
+switches earlier and is far cleaner, which is exactly why it is tempting.
+
+Three details worth knowing about the fit:
+
+- **EM is initialized by splitting the sample at its median.** Crude, and
+  deliberately so: it breaks the symmetry that otherwise leaves EM stuck with
+  two identical states, which is the most common way this fit fails without
+  raising anything.
+- **States are ordered by mean**, so "state 0" means the same thing across
+  runs and two fitted models can be compared. Label switching is otherwise a
+  silent source of nonsense.
+- **`converged` is reported separately from the result.** A fit that merely
+  exhausted `max_iter` is not a converged fit, and the log-likelihood path in
+  `fit["history"]` is non-decreasing by construction — which is the property
+  the stopping rule relies on, and which the test suite asserts rather than
+  assumes.
+
+`smooth` also returns `xi`, the *pairwise* state probabilities with shape
+`(T-1, k, k)`. That is the quantity the EM transition update needs, not a
+smoothed marginal — reach for `smoothed` unless you are re-implementing the
+M step.
+
+`simulate_two_state` generates data from a known model and returns
+`(observations, states)`, which is how the estimator is checked: fit it back
+and the parameters should return.
+
+---
+
+## 6. `filt.changepoint` — CUSUM
 
 ```python
 from filt.changepoint import cusum
@@ -165,7 +264,7 @@ and interpreted otherwise, with both paths tested to agree.
 
 ---
 
-## 6. `filt.backend` — where the computation runs
+## 7. `filt.backend` — where the computation runs
 
 ```python
 from filt import backend as bk
@@ -185,7 +284,7 @@ Covered in depth in [backends.md](backends.md). Two rules:
 
 ---
 
-## 7. `filt.parallel` — independent tasks across cores
+## 8. `filt.parallel` — independent tasks across cores
 
 ```python
 from filt.parallel import map_solves

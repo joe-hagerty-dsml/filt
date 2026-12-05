@@ -67,6 +67,41 @@ at 10 ms there is nothing left to parallelize. Both forms ship, and the
 pairwise one is what the default is verified against. Full measurements in
 [docs/backends.md](docs/backends.md).
 
+## Two places the easy answer is the wrong one
+
+**Filtered, not smoothed.** `filt.markov` fits a Gaussian regime-switching
+model and returns both. They are not interchangeable: `filter` conditions
+only on the past, so it can be produced in real time and used inside a
+backtest; `smooth` conditions on the whole sample, which makes it a better
+description of what happened and unusable as a signal. Substituting the
+smoothed series into a backtest leaks the future and quietly inflates every
+score downstream.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/markov-regimes-dark.svg">
+  <img alt="Three stacked panels: a simulated two-regime series with the true high-regime spans shaded, the filtered probability of the high regime showing ragged edges and brief false alarms, and the smoothed probability, which is visibly cleaner." src="docs/figures/markov-regimes-light.svg">
+</picture>
+
+The smoothed panel is cleaner, which is exactly why it is tempting.
+
+**Profile, not Wald.** The GPD shape parameter decides how heavy a tail is,
+and it is estimated from the handful of observations above the threshold. A
+Wald interval assumes the log-likelihood is quadratic near its maximum; for
+this parameter it is skewed, because a finite sample rules out a *heavier*
+tail less sharply than a lighter one. `gpd_profile_interval` inverts the
+likelihood-ratio test instead.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/profile-likelihood-dark.svg">
+  <img alt="Profile log-likelihood against the GPD shape parameter, with a horizontal cut at the chi-squared threshold. The profile interval extends further above the maximum-likelihood estimate than below it, and a symmetric Wald interval overlaid for comparison sits below it at both ends." src="docs/figures/profile-likelihood-light.svg">
+</picture>
+
+On the 180 exceedances plotted, the profile interval's upper arm is 1.37
+times its lower, and the Wald interval sits below it at both ends. A
+symmetric interval understates how heavy the tail might be — the one
+direction that costs money when the number feeds a reserve or a capital
+requirement.
+
 ## Documentation
 
 | Document | Covers |
