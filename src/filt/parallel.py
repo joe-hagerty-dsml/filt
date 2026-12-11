@@ -25,7 +25,7 @@ R = TypeVar("R")
 
 
 def default_workers() -> int:
-    """Honour ``FILT_NUM_WORKERS``, else leave two cores for the machine."""
+    """Honor ``FILT_NUM_WORKERS``, else leave two cores for the machine."""
     env = os.environ.get("FILT_NUM_WORKERS")
     if env:
         return max(1, int(env))
