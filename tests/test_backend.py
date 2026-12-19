@@ -13,7 +13,42 @@ from filt.kalman import KalmanFilter
 from filt.scoring import coverage, crps_ensemble, pinball_loss
 
 BACKENDS = bk.available_backends()
-OTHERS = [b for b in BACKENDS if b != "numpy"]
+
+# An empty parametrize list collects nothing and reports nothing. Every test
+# below that compares a backend against numpy is parametrized over this, and
+# with only numpy installed - which is what `pip install -e ".[dev]"` gives,
+# and what CI ran for the whole of 0.1 to 0.3 - they collected zero cases and
+# passed in silence. The suite looked like it covered five backends and
+# covered one.
+#
+# A placeholder with an explicit skip mark makes the absence land in the
+# summary as "skipped: no accelerated backend", which is a sentence someone
+# reads, rather than as nothing at all.
+_OTHER_NAMES = [b for b in BACKENDS if b != "numpy"]
+OTHERS = _OTHER_NAMES or [
+    pytest.param(
+        "none",
+        marks=pytest.mark.skip(
+            reason="no accelerated backend installed; "
+            "pip install -e '.[torch]' to run the agreement tests"
+        ),
+    )
+]
+
+
+def test_the_agreement_tests_are_not_silently_empty():
+    """The absence of an accelerated backend has to be visible.
+
+    Not a failure - a laptop with numpy alone is a supported configuration and
+    this suite must pass there. What it must not do is pass while reporting
+    that it checked backend agreement, so the condition is asserted as a fact
+    about the collection and the skip markers carry it into the summary.
+    """
+    assert "numpy" in BACKENDS
+    if not _OTHER_NAMES:
+        assert len(OTHERS) == 1, "the placeholder must keep the skip visible"
+    else:
+        assert all(isinstance(o, str) for o in OTHERS)
 
 
 def test_numpy_is_always_available():
