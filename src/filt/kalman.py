@@ -43,6 +43,12 @@ class KalmanFilter:
             raise ValueError("Q must match state dimension")
         if self.H.shape[1] != n:
             raise ValueError("H columns must match state dimension")
+        m = self.H.shape[0]
+        if self.R.shape != (m, m):
+            raise ValueError(
+                f"R must be ({m}, {m}) to match the {m} observation(s) H produces, "
+                f"got {self.R.shape}"
+            )
 
     def filter(self, y, x0=None, P0=None) -> dict[str, np.ndarray | float]:
         """Run the forward pass on the active backend.

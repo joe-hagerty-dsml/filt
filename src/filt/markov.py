@@ -295,9 +295,26 @@ def fit_two_state(
     rng = np.random.default_rng(seed)
     median = float(np.median(y))
     low, high = y[y <= median], y[y > median]
+    # A series with more than half its mass tied at the median - a price
+    # pinned at a cap or floor, a zero-filled curtailment record - leaves the
+    # upper split empty. The mean of an empty slice is nan, and nan survives
+    # every downstream guard, because `nan <= 0` is False and so a nan sigma
+    # passes MarkovSwitching's positivity check: the fit then returns a model
+    # made entirely of nan with converged=True. Split on the midpoint of the
+    # range instead when that happens, and fail outright if the series is
+    # genuinely constant and has no two states to find.
+    if low.size == 0 or high.size == 0:
+        cut = 0.5 * (float(y.min()) + float(y.max()))
+        low, high = y[y <= cut], y[y > cut]
+    if low.size == 0 or high.size == 0:
+        raise ValueError(
+            "the series is constant, so there are no two states to identify; a "
+            "two-state fit needs at least two distinct values"
+        )
     jitter = 1.0 + 0.01 * rng.standard_normal(2)
     mu = np.array([low.mean(), high.mean()]) * jitter
-    sigma = np.maximum(np.array([low.std() or 1.0, high.std() or 1.0]), min_sigma)
+    spread = float(np.std(y)) or 1.0
+    sigma = np.maximum(np.array([low.std() or spread, high.std() or spread]), min_sigma)
     transition = np.array([[0.9, 0.1], [0.1, 0.9]])
 
     model = MarkovSwitching(mu, sigma, transition)

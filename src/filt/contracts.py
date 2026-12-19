@@ -36,6 +36,13 @@ class ScenarioSet:
     meta: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # Coerce rather than demand an ndarray: a list of lists is the obvious
+        # thing to pass, and a frozen dataclass cannot normalize it without
+        # going around its own __setattr__. Without this the shape checks
+        # below fail with AttributeError on `.ndim` instead of saying what
+        # was wrong.
+        object.__setattr__(self, "values", np.asarray(self.values, dtype=float))
+        object.__setattr__(self, "index", np.asarray(self.index))
         if self.values.ndim != 2:
             raise ValueError(
                 f"values must be 2-D (n_scenarios, n_periods), got {self.values.shape}"

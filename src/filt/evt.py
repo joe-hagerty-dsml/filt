@@ -139,6 +139,13 @@ def gpd_profile_interval(
     The profile interval inverts the likelihood-ratio test instead: it is the
     set of ``xi`` whose maximized log-likelihood, with ``beta`` re-optimized,
     falls within ``chi2(1)`` of the global maximum.
+
+    ``span`` is a *starting* half-width. The interval is read off a grid, so
+    one that reaches the grid edge would otherwise be returned truncated to
+    that edge - a narrower interval, arrived at silently, in exactly the
+    direction that understates how heavy the tail might be. The grid is
+    doubled until both endpoints are interior, and a warning is raised if
+    even a 64-fold span cannot contain them.
     """
     from scipy.optimize import minimize_scalar
     from scipy.stats import chi2
@@ -147,28 +154,48 @@ def gpd_profile_interval(
     fit = gpd_mle(y)
     best = fit["loglik"]
     cut = best - 0.5 * float(chi2.ppf(level, df=1))
+    if span <= 0:
+        raise ValueError("span must be positive")
 
-    xis = np.linspace(fit["xi"] - span, fit["xi"] + span, grid)
-    profile = np.full(grid, -np.inf)
-    for i, xi in enumerate(xis):
-        # The objective returns inf outside the support, which is deliberate -
-        # it is how a negative shape parameter is told that the data lie beyond
-        # its upper endpoint. The optimizer's internal arithmetic on those
-        # values is noisy but harmless, so the warning is suppressed here
-        # rather than being allowed to reach the caller.
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)
-            res = minimize_scalar(
-                lambda b, xi=xi: gpd_nll((xi, b), y),
-                bounds=(1e-8, 10.0 * max(float(y.mean()), 1e-6)),
-                method="bounded",
-            )
-        if res.success:
-            profile[i] = -res.fun
+    def profile_over(half_width: float) -> tuple[np.ndarray, np.ndarray]:
+        xis = np.linspace(fit["xi"] - half_width, fit["xi"] + half_width, grid)
+        profile = np.full(grid, -np.inf)
+        for i, xi in enumerate(xis):
+            # The objective returns inf outside the support, which is
+            # deliberate - it is how a negative shape parameter is told that
+            # the data lie beyond its upper endpoint. The optimizer's internal
+            # arithmetic on those values is noisy but harmless, so the warning
+            # is suppressed here rather than reaching the caller.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                res = minimize_scalar(
+                    lambda b, xi=xi: gpd_nll((xi, b), y),
+                    bounds=(1e-8, 10.0 * max(float(y.mean()), 1e-6)),
+                    method="bounded",
+                )
+            if res.success:
+                profile[i] = -res.fun
+        return xis, profile
 
-    inside = xis[profile >= cut]
-    if inside.size == 0:  # pragma: no cover - degenerate sample
-        return (float("nan"), float("nan"))
+    half_width = float(span)
+    inside = np.empty(0)
+    for _ in range(7):
+        xis, profile = profile_over(half_width)
+        inside = xis[profile >= cut]
+        if inside.size == 0:  # pragma: no cover - degenerate sample
+            return (float("nan"), float("nan"))
+        if inside.min() > xis[0] and inside.max() < xis[-1]:
+            return (float(inside.min()), float(inside.max()))
+        half_width *= 2.0
+
+    warnings.warn(
+        f"the {level:.0%} profile interval for xi is wider than the search grid "
+        f"(+/-{half_width / 2:g} around xi={fit['xi']:.3f}) and is returned truncated at "
+        "its edge; the shape parameter is barely identified from this sample, so the "
+        "interval understates the tail rather than bounding it",
+        RuntimeWarning,
+        stacklevel=2,
+    )
     return (float(inside.min()), float(inside.max()))
 
 
