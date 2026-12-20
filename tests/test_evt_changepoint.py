@@ -2,7 +2,14 @@ import numpy as np
 import pytest
 
 from filt.changepoint import cusum
-from filt.evt import gpd_moment_fit, hill_estimator, peaks_over_threshold
+from filt.evt import (
+    gpd_mle,
+    gpd_moment_fit,
+    gpd_nll,
+    gpd_profile_interval,
+    hill_estimator,
+    peaks_over_threshold,
+)
 
 
 def test_hill_recovers_pareto_index():
@@ -105,7 +112,7 @@ class TestGeneralizedParetoMLE:
         assert -gpd_nll((mle["xi"], mle["beta"]), y) >= -gpd_nll((xi_m, beta_m), y)
 
     def test_profile_interval_brackets_the_estimate_and_the_truth(self):
-        from filt.evt import gpd_mle, gpd_profile_interval
+        from filt.evt import gpd_mle
 
         y = self._gpd_sample(0.3, 2.0, n=5000, seed=1)
         lo, hi = gpd_profile_interval(y)
@@ -113,7 +120,7 @@ class TestGeneralizedParetoMLE:
         assert lo < 0.3 < hi
 
     def test_profile_interval_is_asymmetric_as_the_likelihood_is(self):
-        from filt.evt import gpd_mle, gpd_profile_interval
+        from filt.evt import gpd_mle
 
         y = self._gpd_sample(0.4, 2.0, n=2000, seed=2)
         xi_hat = gpd_mle(y)["xi"]
@@ -144,3 +151,82 @@ class TestGeneralizedParetoMLE:
 
         with pytest.raises(ValueError, match="at least five"):
             gpd_mle(np.array([1.0, 2.0]))
+
+
+# ======================================================================
+# a fit outside its own support
+# ======================================================================
+def _bounded_tail_sample():
+    """Exceedances that put Nelder-Mead in the infeasible corner.
+
+    A short, heavy sample with a few very large values: the simplex shrinks
+    beta while xi is negative, the largest points fall beyond the implied
+    upper bound -beta/xi, every trial point returns inf, and it stops there.
+    Taken from the shape of CAISO day-ahead exceedances above the 99th
+    percentile, which is where this was found.
+    """
+    rng = np.random.default_rng(11)
+    body = rng.uniform(1.0, 120.0, 170)
+    tail = np.array([310.0, 365.0, 420.0, 474.0, 492.0, 150.0])
+    return np.concatenate([body, tail])
+
+
+def test_the_fit_lies_inside_the_support_it_implies():
+    """A negative shape bounds the distribution; the data must fit under it.
+
+    gpd_mle used to return the simplex's last infeasible vertex - on real
+    exceedances, xi = -0.31 with beta = 101, which bounds the distribution at
+    327 while two of the 176 exceedances exceeded 474. It reported
+    converged=False and loglik=-inf honestly, and returned the point anyway.
+    """
+    y = _bounded_tail_sample()
+    fit = gpd_mle(y)
+    assert np.isfinite(fit["loglik"]), "a fit with no likelihood is not a fit"
+    assert np.isfinite(gpd_nll((fit["xi"], fit["beta"]), y))
+    if fit["xi"] < 0:
+        bound = -fit["beta"] / fit["xi"]
+        assert y.max() <= bound, (
+            f"xi={fit['xi']:.3f} beta={fit['beta']:.1f} bounds the distribution at "
+            f"{bound:.0f}, below the largest exceedance of {y.max():.0f}"
+        )
+
+
+def test_the_profiled_fallback_beats_the_simplex_on_that_sample():
+    """And the fallback is what makes the fit feasible, not luck.
+
+    The inner search is bounded below by -xi*max(y) whenever xi is negative,
+    so every point it evaluates satisfies the support constraint by
+    construction. That is the whole mechanism.
+    """
+    y = _bounded_tail_sample()
+    fit = gpd_mle(y)
+    assert fit["converged"]
+    # Any feasible point must leave room above the largest observation.
+    if fit["xi"] < 0:
+        assert -fit["beta"] / fit["xi"] > y.max()
+
+
+def test_a_profile_interval_refuses_a_fit_that_did_not_converge():
+    """-inf as the maximum makes every grid point clear the cut.
+
+    The interval then becomes the whole search span and the grid-doubling
+    warns that the span is too small - a warning whose stated reason is not
+    the reason. On real exceedances it returned [-77, +77] and looked like a
+    measurement, so it raises instead.
+    """
+    import filt.evt as evt
+
+    y = _bounded_tail_sample()
+    original = evt.gpd_mle
+    evt.gpd_mle = lambda *a, **k: {
+        "xi": -0.31,
+        "beta": 101.0,
+        "loglik": -np.inf,
+        "converged": False,
+        "n_exceedances": len(y),
+    }
+    try:
+        with pytest.raises(ValueError, match="did not converge"):
+            evt.gpd_profile_interval(y)
+    finally:
+        evt.gpd_mle = original

@@ -68,6 +68,56 @@ def gpd_nll(params: tuple[float, float], exceedances: np.ndarray) -> float:
     return float(len(y) * np.log(beta) + (1.0 + 1.0 / xi) * np.log(z).sum())
 
 
+def _profiled_mle(y: np.ndarray, max_iter: int) -> dict[str, float]:
+    """Maximize the GPD likelihood with ``beta`` profiled out of the search.
+
+    The fallback for samples where the two-dimensional simplex terminates on
+    an infeasible vertex. One dimension is enough because the likelihood is
+    unimodal in ``beta`` at fixed ``xi``, and the reason it succeeds where the
+    simplex does not is the support constraint:
+
+        1 + xi*y/beta > 0 for every y  <=>  beta > -xi * max(y)   when xi < 0
+
+    A negative shape bounds the distribution at ``-beta/xi``, so a simplex that
+    shrinks ``beta`` while ``xi`` is negative walks into a region where the
+    largest exceedances have zero likelihood, gets ``inf`` for every trial
+    point, and stops. Bounding the inner search below by ``-xi * max(y)``
+    makes every evaluated point feasible by construction.
+    """
+    from scipy.optimize import minimize_scalar
+
+    y_max = float(y.max())
+    y_mean = float(y.mean())
+
+    def inner(xi: float) -> tuple[float, float]:
+        lo = 1e-8 if xi >= 0.0 else max(1e-8, -xi * y_max * (1.0 + 1e-9))
+        hi = max(lo * (1.0 + 1e-6), 10.0 * max(y_mean, 1e-6), lo + 1.0)
+        res = minimize_scalar(lambda b: gpd_nll((xi, b), y), bounds=(lo, hi), method="bounded")
+        return float(res.fun), float(res.x)
+
+    best = (np.inf, np.nan, np.nan)
+
+    def scan(lo: float, hi: float, steps: int) -> None:
+        nonlocal best
+        for i in range(steps + 1):
+            xi = lo + (hi - lo) * i / steps
+            nll, beta = inner(xi)
+            if nll < best[0]:
+                best = (nll, xi, beta)
+
+    scan(-1.0, 2.0, 240)
+    if not np.isfinite(best[0]):
+        return {"xi": np.nan, "beta": np.nan, "loglik": -np.inf, "converged": False}
+    scan(best[1] - 0.05, best[1] + 0.05, 160)
+    scan(best[1] - 0.002, best[1] + 0.002, 160)
+    return {
+        "xi": float(best[1]),
+        "beta": float(best[2]),
+        "loglik": float(-best[0]),
+        "converged": True,
+    }
+
+
 def gpd_mle(
     exceedances: np.ndarray,
     *,
@@ -113,11 +163,27 @@ def gpd_mle(
         options={"maxiter": max_iter, "xatol": 1e-8, "fatol": 1e-10},
     )
     xi, beta = float(result.x[0]), float(result.x[1])
+    loglik = float(-result.fun)
+    converged = bool(result.success)
+
+    # A non-finite likelihood means the simplex finished outside the support
+    # rather than at a maximum, and the point it returns is not a fit - on
+    # CAISO price exceedances above the 99th percentile it came back with
+    # xi = -0.31 and beta = 101, which bounds the distribution at 327 while
+    # two of the 176 exceedances are larger than that. Retry with beta
+    # profiled out, which honors the constraint by construction.
+    if not np.isfinite(loglik):
+        fallback = _profiled_mle(y, max_iter)
+        if np.isfinite(fallback["loglik"]):
+            fallback["n_exceedances"] = int(y.size)
+            return fallback
+        converged = False
+
     return {
         "xi": xi,
         "beta": beta,
-        "loglik": float(-result.fun),
-        "converged": bool(result.success),
+        "loglik": loglik,
+        "converged": converged,
         "n_exceedances": int(y.size),
     }
 
@@ -153,6 +219,21 @@ def gpd_profile_interval(
     y = np.asarray(exceedances, dtype=float)
     fit = gpd_mle(y)
     best = fit["loglik"]
+
+    # Refuse rather than invert a likelihood ratio against a maximum that does
+    # not exist. With `best` non-finite the cut is -inf, every point on the
+    # grid clears it, the interval becomes the whole search span, and the
+    # grid-doubling below then warns that the span is too small - a warning
+    # whose stated reason ("barely identified") is not the reason. On CAISO
+    # exceedances this produced [-77.1, +76.5] and looked like a measurement.
+    if not np.isfinite(best):
+        raise ValueError(
+            "the maximum-likelihood fit did not converge, so there is no maximum "
+            "to invert a likelihood ratio against. Check gpd_mle(exceedances) "
+            "directly; a non-finite log-likelihood usually means the optimizer "
+            "finished outside the support, which a lower threshold or more "
+            "exceedances may fix."
+        )
     cut = best - 0.5 * float(chi2.ppf(level, df=1))
     if span <= 0:
         raise ValueError("span must be positive")
