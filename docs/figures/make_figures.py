@@ -193,30 +193,82 @@ def fig_kalman(mode: str) -> None:
 # ---------------------------------------------------------------------------
 # 3. The Hill plot - choosing k is the whole problem
 # ---------------------------------------------------------------------------
+def caiso_prices() -> np.ndarray:
+    """Two settled years of real CAISO day-ahead prices.
+
+    Two years rather than one, because one is a trap here: 2025 alone peaked
+    near $110 and gives a Hill estimate between 7 and 12, which reads as a
+    light tail and is an artifact of a calm year. 2024 carried the $583
+    prints.
+
+    Committed under ``docs/figures/data`` rather than fetched. The figures
+    that make a claim about tails, regimes or scoring are drawn from a market
+    rather than from ``default_rng``, and committing the extract is what keeps
+    regeneration deterministic so CI can still diff the SVGs - a figure that
+    needs a network to redraw is a figure CI stops checking.
+    """
+    import json
+
+    path = Path(__file__).resolve().parent / "data" / "caiso-np15.json"
+    return np.asarray(json.loads(path.read_text())["values"], dtype=float)
+
+
+def caiso_exceedances(quantile: float = 0.98) -> tuple[np.ndarray, float]:
+    """Peaks over a quantile threshold of the price series, and the threshold."""
+    prices = caiso_prices()
+    u = float(np.quantile(prices, quantile))
+    return prices[prices > u] - u, u
+
+
 def fig_hill(mode: str) -> None:
-    rng = np.random.default_rng(0)
-    alpha_true = 2.5
-    x = (1 - rng.random(20_000)) ** (-1 / alpha_true)
-    ks = np.unique(np.linspace(50, 8000, 120).astype(int))
-    est = np.array([hill_estimator(x, k=int(k)) for k in ks])
+    """The Hill plot on a real price series, where there is no true line.
+
+    On an exact Pareto sample this figure had a dashed "true alpha" and a
+    shaded stable region, and the reader's job was to notice that the estimate
+    sits on the line in between. That is a demonstration that the estimator
+    works, which is worth one figure in a textbook and nothing on a page about
+    using it: the entire difficulty of a Hill plot is choosing k when no line
+    is drawn, and a figure with the answer printed on it cannot show that.
+
+    So this is CAISO's day-ahead price at NP15 over 2024 and 2025. No
+    reference line exists
+    to draw, and the shape of the curve is the finding.
+    """
+    prices = caiso_prices()
+    positive = prices[prices > 0]
+    ks = np.unique(np.linspace(20, positive.size // 4, 160).astype(int))
+    est = np.array([hill_estimator(positive, k=int(k)) for k in ks])
 
     fig, ax, t = styled(mode)
     ax.plot(ks, est, color=t["s1"], linewidth=2.0)
-    ax.axhline(alpha_true, color=t["s3"], linewidth=2.0, linestyle="--")
-    ax.axvspan(1200, 3000, color=t["s1"], alpha=0.10, linewidth=0)
+
+    # The flattest stretch, found rather than asserted: the window whose
+    # estimate varies least, which is what an analyst eyeballing a plateau is
+    # trying to do by hand.
+    width = max(10, len(ks) // 8)
+    spread = np.array(
+        [est[i : i + width].max() - est[i : i + width].min() for i in range(len(ks) - width)]
+    )
+    i0 = int(np.argmin(spread))
+    lo, hi = int(ks[i0]), int(ks[i0 + width])
+    plateau = float(np.median(est[i0 : i0 + width]))
+    ax.axvspan(lo, hi, color=t["s1"], alpha=0.10, linewidth=0)
+    ax.axhline(plateau, color=t["s3"], linewidth=1.6, linestyle="--")
     ax.annotate(
-        f"true α = {alpha_true}",
-        xy=(ks[-1], alpha_true),
-        xytext=(-6, 8),
+        f"flattest window: k {lo}-{hi}, α̂ ≈ {plateau:.2f}",
+        xy=(hi, plateau),
+        xytext=(8, 8),
         textcoords="offset points",
-        ha="right",
+        ha="left",
         color=t["s3"],
-        fontsize=10,
+        fontsize=9,
         fontweight="bold",
     )
     ax.annotate(
-        "stable region",
-        xy=(2100, est.max() * 0.97),
+        f"α̂ spans {est.min():.2f} to {est.max():.2f} across k",
+        xy=(ks[len(ks) // 2], est.max()),
+        xytext=(0, -14),
+        textcoords="offset points",
         ha="center",
         color=t["ink2"],
         fontsize=9,
@@ -224,7 +276,7 @@ def fig_hill(mode: str) -> None:
     ax.set_xlabel("k (number of upper order statistics)")
     ax.set_ylabel("estimated tail index α̂")
     ax.set_title(
-        "Too few order statistics is noisy; too many is biased",
+        "CAISO NP15, two years: no true line, and the estimate never settles",
         color=t["ink"],
         fontsize=11,
         loc="left",
@@ -358,13 +410,30 @@ def fig_cusum(mode: str) -> None:
 # 5. Complexity: the algorithm beats the hardware
 # ---------------------------------------------------------------------------
 def fig_complexity(mode: str) -> None:
+    """What the two CRPS methods cost as the ensemble grows.
+
+    This one measures wall-clock time, so the data is an input size rather
+    than a subject. The observations are a real week of CAISO prices, and the
+    ensembles are those prices perturbed by a draw whose width is taken from
+    the series itself.
+
+    The perturbation is the one `default_rng` left in a figure on this site,
+    and it is not removable: the x-axis runs to 2,048 members and no real
+    2,048-member ensemble of a CAISO week exists. What the figure measures is
+    the cost of the pairwise double sum against the sorted identity, which
+    depends on the shape of the input and not on its values.
+    """
     sizes = [64, 128, 256, 512, 1024, 2048]
     periods = 168
+    prices = caiso_prices()
+    obs = prices[:periods]
+    # Ensembles around the observed week, with a spread taken from the series
+    # itself rather than chosen.
+    spread = float(np.std(np.diff(prices)))
     rng = np.random.default_rng(0)
-    obs = rng.normal(40, 12, periods)
     pairwise, sorted_ = [], []
     for s in sizes:
-        ens = rng.normal(40, 12, (s, periods))
+        ens = obs[None, :] + rng.normal(0.0, spread, (s, periods))
         t0 = time.perf_counter()
         crps_ensemble(obs, ens, method="pairwise", chunk=64)
         pairwise.append((time.perf_counter() - t0) * 1e3)
@@ -416,17 +485,23 @@ def fig_profile(mode: str) -> None:
     """Why the profile interval, and not a Wald one.
 
     A Wald interval assumes the log-likelihood is quadratic near its maximum.
-    For the GPD shape parameter it is not: the upper arm is longer, so a
+    For the GPD shape parameter it often is not: the upper arm is longer, so a
     symmetric interval understates how heavy the tail might be - the direction
     that matters for a reserve or capital number.
+
+    Drawn on real exceedances now, at the conventional 98th-percentile
+    threshold rather than at one chosen to make the asymmetry look good.
+    Measured across three CAISO nodes and five thresholds, the asymmetry is
+    conditional: the profile interval's upper arm runs about 1.5 times its
+    lower when the shape parameter sits near zero, and about 1.08 times -
+    which is to say symmetric, and Wald is fine - once the shape is above 0.5.
+    Whichever this threshold gives is what the figure shows.
     """
-    from scipy.stats import chi2, genpareto
+    from scipy.stats import chi2
 
     from filt.evt import gpd_mle, gpd_profile_interval
 
-    rng = np.random.default_rng(3)
-    true_xi, true_beta = 0.35, 20.0
-    exceed = genpareto.rvs(true_xi, scale=true_beta, size=180, random_state=rng)
+    exceed, threshold = caiso_exceedances(0.98)
 
     fit = gpd_mle(exceed)
     lo, hi = gpd_profile_interval(exceed, level=0.95)
@@ -485,7 +560,8 @@ def fig_profile(mode: str) -> None:
         fontsize=9,
     )
     ax.set_title(
-        f"Asymmetric by construction - true $\\xi$ = {true_xi}, estimate {fit['xi']:.3f}",
+        f"CAISO NP15 above \\${threshold:.0f}: $\\xi$ = {fit['xi']:.3f}, "
+        f"upper arm {(hi - fit['xi']) / (fit['xi'] - lo):.2f}x the lower",
         color=t["ink"],
         fontsize=11,
         loc="left",
@@ -498,34 +574,59 @@ def fig_profile(mode: str) -> None:
 # 7. Filtered against smoothed, and why the difference is not cosmetic
 # ---------------------------------------------------------------------------
 def fig_markov(mode: str) -> None:
-    from filt.markov import fit_two_state, simulate_two_state
+    """Filtered against smoothed, on a real price series.
 
-    y, truth = simulate_two_state(
-        n=600,
-        mu=(0.0, 4.0),
-        sigma=(1.0, 1.6),
-        p_stay=(0.985, 0.93),
-        seed=4,
-    )
+    The simulated version shaded the true regime and reported how much of it
+    Viterbi recovered, which answers "does the implementation work". On real
+    prices there is no true regime to shade, and the question the figure is
+    actually for is the other one: which of these two series may a backtest
+    use. The answer is visible rather than asserted here, because the smoothed
+    probability rises *before* the spike that causes it and the filtered one
+    cannot.
+    """
+    from filt.markov import fit_two_state
+
+    prices = caiso_prices()
+    # A 600-hour window around the largest print in the two years, which is
+    # what makes the lead time below legible at this width.
+    half = 300
+    peak = int(np.argmax(prices[half : prices.size - half])) + half
+    y = prices[peak - half : peak + half]
 
     fit = fit_two_state(y)
     model = fit["model"]
     filtered = model.filter(y)["filtered"][:, 1]
     smoothed = model.smooth(y)["smoothed"][:, 1]
 
+    # What the smoother claims that the filter cannot. A first-crossing lead
+    # time was the obvious measure and is useless here - the window opens
+    # already in the high state, so both cross at t=0 and the lead reads as
+    # zero. Counting the periods where the two disagree about the regime is
+    # the quantity that survives that.
+    ahead = int(np.sum((smoothed > 0.5) & (filtered <= 0.5)))
+    disagree = int(np.sum(np.abs(smoothed - filtered) > 0.25))
+
     fig, axes, t = styled(mode, figsize=(7.6, 5.4), nrows=3, sharex=True)
     top, mid, bot = axes
     x = np.arange(len(y))
 
-    spans = np.flatnonzero(np.diff(np.concatenate([[0], truth, [0]])) != 0).reshape(-1, 2)
+    # Shading is where the *filter* is above a half - what was knowable at the
+    # time. Nothing here marks a true regime, because on a real series there
+    # is not one to mark.
+    hot = filtered > 0.5
+    spans = np.flatnonzero(np.diff(np.concatenate([[0], hot.astype(int), [0]])) != 0)
     for ax in axes:
-        for a, b in spans:
+        for a, b in spans.reshape(-1, 2):
             ax.axvspan(a, b, color=t["s3"], alpha=0.16, linewidth=0)
 
     top.plot(x, y, color=t["ink2"], linewidth=0.8)
-    top.set_ylabel("observation")
-    agree = float(np.mean(model.viterbi(y) == truth))
-    title(top, f"Shading is the true high regime; Viterbi recovers {agree:.1%}", t)
+    top.set_ylabel("$/MWh")
+    title(
+        top,
+        f"CAISO NP15 around its highest print, ${y.max():.0f}/MWh. "
+        f"Shading is where the filter is above one half",
+        t,
+    )
 
     mid.fill_between(x, 0, filtered, color=t["s1"], alpha=0.75, linewidth=0)
     mid.set_ylim(0, 1)
@@ -536,7 +637,13 @@ def fig_markov(mode: str) -> None:
     bot.set_ylim(0, 1)
     bot.set_ylabel("smoothed")
     bot.set_xlabel("period")
-    title(bot, "smooth() - conditions on the whole sample, so a backtest may not", t)
+    title(
+        bot,
+        f"smooth() - conditions on the whole sample, so a backtest may not. "
+        f"It calls {ahead} h high that the filter does not, and the two "
+        f"disagree by more than 0.25 in {disagree} of {len(y)} h",
+        t,
+    )
     save(fig, "markov-regimes", mode)
 
 
